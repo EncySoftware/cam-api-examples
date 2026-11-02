@@ -1,0 +1,22 @@
+{
+    "name": "Welding workflows",
+    "description": "Robot welding cell: seam welding along a part edge and spot welding of a lap joint, toolpath and simulation",
+    "module_path": "${extensionJsonFolder}/WeldingWorkflowNet.dll",
+    "unload_mode": "umJustAfterExecution",
+    "extensions": [
+        {
+            "utility": {
+                "name": "Seam welding workflow",
+                "caption": "Seam welding workflow",
+                "id": "Extension.Utility.WeldingWorkflow.Seam"
+            }
+        },
+        {
+            "utility": {
+                "name": "Spot welding workflow",
+                "caption": "Spot welding workflow",
+                "id": "Extension.Utility.WeldingWorkflow.Spot"
+            }
+        }
+    ]
+}

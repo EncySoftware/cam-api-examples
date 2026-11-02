@@ -1807,6 +1807,8 @@ using var jawCom = bodyCom.GetNode(0);
 jawCom.SetPosition(63.25);
 ```
 
+**Reference example:** [WorkpieceMillingWorkflowNet](../../FullWorkflow/WorkpieceMillingWorkflowNet/project/main/WorkpieceHelper.cs)
+
 ---
 
 ### ICamApiModelFormer — base operations

@@ -62,7 +62,13 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 - **Full 3D workflow demo through utility** - [**FullWorkflow3DProject**](./FullWorkflow/FullWorkflow3DProject/project/main/README.md)
 [**Demo movie**]()
 
+- **Milling workflow with programmatic stock and fixtures** - [**WorkpieceMillingWorkflowNet**](./FullWorkflow/WorkpieceMillingWorkflowNet/project/main/README.md)
+[**Demo movie**]()
+
 - **Tool orientation of operations from face normals** - [**ToolOrientationFromFacesNet**](./FullWorkflow/ToolOrientationFromFacesNet/project/main/README.md)
+[**Demo movie**]()
+
+- **Robot welding cell: seam and spot welding workflows** - [**WeldingWorkflowNet**](./FullWorkflow/WeldingWorkflowNet/project/main/README.md)
 [**Demo movie**]()
 
 ### CAMIPC examples
@@ -183,5 +189,6 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 
 
 ### PLM examples
+- **Batch NC generation and PLM export** — [**ExtensionBatchNCExportNet**](./GCodeGeneration/ExtensionBatchNCExportNet/project/main/README.md)
 - **PLM integration example** - [**PLMExtensionNet**](./PLMIntegration/PLMExtensionNet/readme.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Plmintegration.mp4)
