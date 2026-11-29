@@ -37,6 +37,7 @@ call :CLEANTEMPPROJECT "MachineKit\ExtensionMachineKitNet\commands\cleantemp.cmd
 @REM call :CLEANTEMPPROJECT "MachiningTools\MachiningToolsCreateExampleNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "Operation\ExtensionOperationParamsNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "Operation\ExtensionOperationSimpleNet\commands\cleantemp.cmd"
+call :CLEANTEMPPROJECT "Operation\ExtensionOperationWeldSeamNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "PLMIntegration\PLMExtensionDelphi\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "PLMIntegration\PLMExtensionNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "Project\ExtensionUtilityExportInformationNet\commands\cleantemp.cmd"

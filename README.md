@@ -153,6 +153,8 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 - **Simple operation example** - [**ExtensionOperationSimpleNet**](./Operation/ExtensionOperationSimpleNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionoperationsimple.mp4)
 
+- **Weld seams in the job assignment of an extension operation** - [**ExtensionOperationWeldSeamNet**](./Operation/ExtensionOperationWeldSeamNet/project/main/README.md)  
+
 - **Basic operations demo** - [**OperationNet**](./Technologist/Operation/OperationNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionoperations.mp4)
 

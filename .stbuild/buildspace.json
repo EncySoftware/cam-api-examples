@@ -45,6 +45,7 @@
 		"../MachiningTools/MachiningToolsCreateExampleNet/.stbuild/MachiningToolsCreateExampleNetProject.json",
 		"../Operation/ExtensionOperationParamsNet/project/main/.stbuild/ExtensionOperationParamsNetProject.json",
 		"../Operation/ExtensionOperationSimpleNet/project/main/.stbuild/ExtensionOperationSimpleNetProject.json",
+		"../Operation/ExtensionOperationWeldSeamNet/project/main/.stbuild/ExtensionOperationWeldSeamNetProject.json",
 		"../PLMIntegration/PLMExtensionDelphi/project/main/.stbuild/PLMExtensionDelphiProject.json",
 		"../PLMIntegration/PLMExtensionNet/project/main/.stbuild/PLMExtensionNetProject.json",
 		"../Project/ExtensionProjectSaveLoadNet/project/main/.stbuild/ExtensionProjectSaveLoadNetProject.json",
