@@ -45,6 +45,7 @@ This documentation is written for Claude instances helping developers write plug
 - [CAD](api/cad.md) — CAD modelling: sketches, DXF / GSF import, extrude, revolve, cut / union / intersect, fillet, chamfer, draft, bodies, sketch on a body face
 - [Feature finder](api/feature-finder.md) — automatic recognition of holes, pockets, fillets, chamfers, planes, edges
 - [Tools & machine](api/tools-machine.md) — machining tools, tool lists, machines, workpiece setup, live machine state
+- [MachineKit files](api/machine-kit.md) — create, open and edit `.mKit` tool library files: components, connections, parameters, plug and sockets, models and recognition
 - [NC & simulation](api/nc-simulation.md) — NCMaker, Simulator, CLDReceiver, ModelFormer, TechOperationSolver
 - [UI](api/ui.md) — main form, viewport, view cube, dialogs, SimplePropIterator, CamApiInspectorWindow, the inspector inside your own window
 
@@ -56,6 +57,7 @@ This documentation is written for Claude instances helping developers write plug
 - [CAD](ipc/cad.md) — differences from CAMAPI CAD domain
 - [Feature finder](ipc/feature-finder.md) — differences from CAMAPI feature-finder domain
 - [Tools & machine](ipc/tools-machine.md) — differences from CAMAPI tools domain
+- [MachineKit files](ipc/machine-kit.md) — differences from CAMAPI MachineKit files
 - [NC & simulation](ipc/nc-simulation.md) — differences from CAMAPI NC domain
 - [UI](ipc/ui.md) — main form, viewport, view cube, PrimeView, PrimeViewModel
 - [Extra](ipc/extra.md) — CloudsApp, FunctionalTest, Extension.PLM
