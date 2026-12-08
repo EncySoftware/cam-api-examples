@@ -1,9 +1,19 @@
 # ENCY CAM API — Project / Technologist Domain
 
 This document covers the CAMAPI interfaces that model an open CAM project and its
-manufacturing technology tree.  All code snippets use the .NET helper layer
+manufacturing technology tree (IDL libraries `CAMAPI.Project`, `CAMAPI.Technologist`,
+`CAMAPI.TechOperation`, `CAMAPI.PartStage`, `CAMAPI.UserTechOperation`, `CAMAPI.Snapshot`,
+`CAMAPI.EtalonProject`).  All code snippets use the .NET helper layer
 (`CAMAPI.DotnetHelper`).  Raw COM / IDL access is noted as **Direct access** where
 relevant.
+
+Covered elsewhere:
+- Model formers of an operation (`ModelFormerJobAssignment`, `ModelFormerWorkpiece`, …) —
+  [nc-simulation.md](nc-simulation.md#icamapimodelformer-family--geometry-model-assignment).
+- Custom operation solvers (`ICamApiTechOperationSolver`, its initialize context and progress
+  handler) — [entry-points.md](entry-points.md).
+- CLData stream interception (`IExtensionGeomCLDataConverter`) and the toolpath receivers —
+  [nc-simulation.md](nc-simulation.md).
 
 ---
 
@@ -21,6 +31,7 @@ relevant.
 10. [ICamApiPartAndStageList](#icamapipartandstagelist)
 11. [ICamApiSnapshot / IListCamApiSnapshot](#icamapisnapshot--ilistcamapisnapshot)
 12. [ICamApiUserTechOperationInfo / ICamApiUserTechOperationList](#icamapiusertechoperationinfo--icamapiusertechoperationlist)
+13. [ICAMAPIProjectEtalon — test etalons](#icamapiprojectetalon--test-etalons)
 
 ---
 
@@ -50,8 +61,8 @@ var project = application.GetActiveProject(out var status);
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `projectCom.Id()` | `string` | Unique GUID-string identifier of the project |
-| `projectCom.FilePath()` | `string` | Absolute path to the `.cam` project file |
+| `projectCom.Id()` | `string` | Unique identifier of the project |
+| `projectCom.FilePath()` | `string` | Path to the project file — the file the user opened. A project on an external source (network path, removable drive, cloud folder) is copied to a temp folder and saved back to the source, but the path reported here stays the source one |
 | `projectCom.Technologist()` | `ComWrapper<ICamApiTechnologist>` | Technology tree root |
 | `projectCom.NCMaker()` | `ComWrapper<ICamApiNCMaker>` | NC / G-code generator |
 | `projectCom.GeomImporter()` | `ComWrapper<ICAMAPIGeometryImporter>` | Geometry file importer |
@@ -67,17 +78,78 @@ var project = application.GetActiveProject(out var status);
 | `projectCom.SimulationTolerances()` | `ComWrapper<ICamApiSimulationTolerances>` | Simulation tolerance settings of the project |
 | `projectCom.FeatureFinder()` | `ComWrapper<ICamApiFeatureFinder>` | Feature-recognition service — see [feature-finder.md](feature-finder.md) |
 | `projectCom.SetOperationTool(opId, toolId)` | `void` | Assign a tool to an operation by their string IDs |
-| `projectCom.SaveClData(path, iterator?)` | `void` | Write CLData file for the given iterator (or all operations if `null`) |
-| `projectCom.SaveCLDataInfo(path, iterator?)` | `ComWrapper<ICamApiNCMakerCLDataInfo>` | Like `SaveClData`, but also returns the list of operations that produced the file — pass the result to `NCMaker.GenerateNC` (see [nc-simulation.md](nc-simulation.md)) |
-| `projectCom.PLMItemId()` | `string` | Item id inside the PLM system, if the project was loaded from PLM (empty otherwise) |
-| `projectCom.PLMConnectionId()` | `Guid` | PLM connection id, if the project was loaded from PLM |
-| `IsModified` | `bool` | `true` if the project has unsaved changes — a live check of the same condition that triggers the save prompt on close. No helper — use `projectCom.Invoke(p => p.IsModified)` |
+| `projectCom.SaveClData(path, iterator?)` | `void` | Create a CLData file (an existing file is overwritten). `path` must have the `.inpcld` extension. `iterator` = the operations to save; `null` means all operations enabled for postprocessing |
+| `projectCom.SaveCLDataInfo(path, iterator?)` | `ComWrapper<ICamApiNCMakerCLDataInfo>` | Like `SaveClData`, but also returns the list of operations used to generate the file — pass the result to `NCMaker.GenerateNC` (see [nc-simulation.md](nc-simulation.md)) |
+| `projectCom.GenerateNCProgram(postProcessorFilePath, outputFolder, ncFileName, settingsXml)` | `void` | Helper-only one-call postprocessing: saves CLData of the operations included in the NC program (`rmReordered` order filtered by `NCProgramOperationsFilter`, see [below](#filtering-operations--icamapitechoperationiteratorfilter)) and runs `NCMaker.GenerateNC`. The post type is detected from the extension: `.dll` = .NET post (its settings, including its own output folder, come from `settingsXml`, written to a temp file and passed as `SettingsFilePath`), anything else = `.sppx` (uses `outputFolder` + `ncFileName`). Throws with the generation messages when the program is not generated |
+| `projectCom.PLMItemId()` | `string` | Unique identifier of the project inside the PLM system, if the project was loaded from PLM |
+| `projectCom.PLMConnectionId()` | `Guid` | Unique identifier of the PLM connection, if the project was loaded from PLM |
+| `projectCom.IsModified()` | `bool` | `true` if the project has unsaved changes — a live check of the same condition that triggers the save prompt |
+| `MachineTools` | `ICamApiMachineTools` | Tools installed in the machine magazines of the project; `null` in the classic tools mode. The object follows the current evaluator of the project (a loaded tool set, a changed machine). No helper — `projectCom.InvokeAndWrap(p => p.MachineTools)`; see [tools-machine.md](tools-machine.md) |
 
 ### Event handlers
 
-Register for project save events by calling `RegisterHandler` on the raw COM
-object and passing an object that implements `ICamApiHandlerProjectBeforeSave` or
-`ICamApiHandlerProjectAfterSave`.
+`ICamApiProject.RegisterHandler(handlerIdent, handler, events, out status)` subscribes a handler
+object; `UnregisterHandler(handlerIdent, out status)` removes every handler registered with that
+identifier. The handler object implements `ICamApiEventHandler` (see
+[application.md](application.md#icamapieventhandler)) plus one or more of:
+
+| Interface | Method | Fires |
+|---|---|---|
+| `ICamApiHandlerProjectBeforeSave` | `ProjectBeforeSave(handlerIdent, project)` | Right before the project is saved |
+| `ICamApiHandlerProjectAfterSave` | `ProjectAfterSave(handlerIdent, project)` | Right after the project is saved |
+| `ICamApiHandlerProjectGeometryImported` | `ProjectGeometryImported(handlerIdent, project, files)` | Right after geometry files are imported into the project model, from the user interface or through `GeomImporter`. `files` (`IListString`) are the imported file paths |
+| `ICamApiHandlerProjectNCProgramGenerated` | `ProjectNCProgramGenerated(handlerIdent, project, results)` | Right after an NC program of the project is generated, from the postprocessor window or through `NCMaker`. `results` (`ICamApiNCGenerationResults`) hold the NC files |
+
+Helpers cover the last two and the unsubscription:
+
+| Helper method | Description |
+|---|---|
+| `projectCom.RegisterGeometryImportedHandler(handlerIdent, onImported, async = true)` | `onImported` receives `IReadOnlyList<string>` of imported paths |
+| `projectCom.RegisterNCProgramGeneratedHandler(handlerIdent, onGenerated, async = true)` | `onGenerated` receives `ComWrapper<ICamApiNCGenerationResults>`; the wrapper is disposed right after the callback returns — do not keep it |
+| `projectCom.UnregisterHandler(handlerIdent)` | Unsubscribe the project handlers registered with the identifier |
+
+Both `Register…` helpers return the handler object — **keep a reference to it while subscribed**.
+By default (`async = true`) the callback fires on a background thread: marshal to the UI thread
+before touching UI. Pass `async: false` to receive it on the thread that imported the files /
+generated the program.
+
+```csharp
+// field: keeps the handler alive while subscribed
+_importHandler = projectCom.RegisterGeometryImportedHandler("MyPlugin.Import", files =>
+{
+    foreach (var file in files)
+        Console.WriteLine("Imported: " + file);
+});
+
+// later
+projectCom.UnregisterHandler("MyPlugin.Import");
+```
+
+The save events have no helper — register the handler object directly:
+
+```csharp
+_saveWatcher = new SaveWatcher();   // field: keep it alive while subscribed
+projectCom.Invoke(p =>
+{
+    p.RegisterHandler("MyPlugin.Save", _saveWatcher, new ListString(), out var status);
+    if (status.Code == TResultStatusCode.rsError)
+        throw new Exception(status.Description);
+});
+
+public sealed class SaveWatcher : ICamApiEventHandler, ICamApiHandlerProjectBeforeSave
+{
+    public bool GetAsyncMode(string interfaceUid) => false;   // synchronous call
+
+    public void ProjectBeforeSave(string handlerIdent, ICamApiProject project)
+    {
+        using var projectCom = ComWrapper.Adopt(project);   // wrap the argument, never keep it
+        // ...
+    }
+}
+```
+
+See [com-lifetime.md — Event-Handler Arguments](../general/com-lifetime.md#event-handler-arguments)
+for the argument lifetime rules.
 
 ### Code example — enumerate tools and assign one to an operation
 
@@ -91,12 +163,12 @@ Console.WriteLine("Project ID  : " + projectCom.Id());
 
 // Iterate tools
 using var toolsListCom = projectCom.ToolsList();
-int count = toolsListCom.Invoke(tl => tl.Count);
+int count = toolsListCom.Count();
 for (int i = 0; i < count; i++)
 {
-    using var toolInfoCom = toolsListCom.InvokeAndWrap(tl => tl.ToolInfo[i]);
-    string caption = toolInfoCom.Invoke(ti => ti.ToolCaption);
-    string toolId  = toolInfoCom.Invoke(ti => ti.ToolID);
+    using var toolInfoCom = toolsListCom.ToolInfo(i);
+    string caption = toolInfoCom.ToolCaption();
+    string toolId  = toolInfoCom.ToolID();
     Console.WriteLine($"  [{toolId}] {caption}");
 }
 
@@ -130,31 +202,76 @@ using var technologistCom = projectCom.Technologist();
 | `technologistCom.CurrentOperation()` | `ComWrapper<ICamApiTechOperation>` | Currently selected operation in the UI |
 | `technologistCom.SetCurrentOperation(opCom)` | `void` | Change the selected operation |
 | `technologistCom.GetOperations(mode)` | `ComWrapper<ICamApiTechOperationIterator>` | Iterator over the full tree in the given reordering mode |
-| `technologistCom.EnumerateOperations(mode)` | `IEnumerable<ComWrapper<ICamApiTechOperation>>` | Convenience LINQ-compatible flat enumeration |
-| `technologistCom.OperationTypes()` | `ComWrapper<ICamApiTechOperationTypeIterator>` | Iterator over registered operation types |
-| `technologistCom.EnumerateOperationTypes()` | `IEnumerable<ComWrapper<ICamApiTechOperationType>>` | Convenience enumeration of operation types |
-| `technologistCom.GetAvailableOperationTypeIds()` | `ComWrapper<IListString>` | IDs of types that can be created right now |
-| `technologistCom.PartAndStageList()` | `ComWrapper<ICamApiPartAndStageList>` | Parts and setup stages |
-| `technologistCom.CreateOperation(typeId, afterId, protoId)` | `ComWrapper<ICamApiTechOperation>` | Create a new operation of the given type. Pass `""` for `afterId` to append at the end, `""` for `protoId` to use no prototype. |
+| `technologistCom.EnumerateOperations(mode)` | `IEnumerable<ComWrapper<ICamApiTechOperation>>` | Flat depth-first enumeration of the whole tree, root operation first. Each yielded wrapper is disposed when the loop advances — see [ICamApiTechOperationIterator](#icamapitechoperationiterator) |
+| `technologistCom.GetChannelOperations(channelIndex)` | `IEnumerable<ComWrapper<ICamApiTechOperation>>` | Operations (designed order) whose `ChannelIndex` equals `channelIndex`; same auto-dispose rule |
+| `technologistCom.GetOperationByOrder(order)` | `ComWrapper<ICamApiTechOperation>` | Operation at a flat position of the designed-order tree (root = 0); falls back to the current operation when `order` is out of range |
+| `technologistCom.OperationTypes()` | `ComWrapper<ICamApiTechOperationTypeIterator>` | Iterator over the operation types available in the technologist |
+| `technologistCom.EnumerateOperationTypes()` | `IEnumerable<ComWrapper<ICamApiTechOperationType>>` | Enumeration of operation types (wrappers auto-disposed as the loop advances) |
+| `technologistCom.GetAvailableOperationTypeIds()` | `ComWrapper<IListString>` | IDs of the operation types available to be created in the current technologist |
+| `technologistCom.PartAndStageList()` | `ComWrapper<ICamApiPartAndStageList>` | Parts and setup stages; the list can be read and edited through it |
+| `technologistCom.CreateOperation(typeId, afterId, protoId)` | `ComWrapper<ICamApiTechOperation>` | Create a new operation of the given type. Pass `""` for `afterId` to append at the end, `""` for `protoId` to use no prototype. All three parameters default to `""` in the helper |
 | `technologistCom.CreatePart(externalId)` | `ComWrapper<ICamApiPart>` | Add a new part |
 | `technologistCom.CreateSetupStage()` | `ComWrapper<ICamApiSetupStage>` | Add a new setup stage |
-| `technologistCom.CreateOperationFromUserTemplate(userOpId, afterId)` | `ComWrapper<ICamApiTechOperation>` | Instantiate a user-defined operation template |
-| `technologistCom.Invoke(t => t.GetOperationById(id, out var status))` | `ICamApiTechOperation*` | Find an operation by its GUID-string id |
+| `technologistCom.CreateOperationFromUserTemplate(userOpId, afterId)` | `ComWrapper<ICamApiTechOperation>` | Create an operation from a user operation template |
+| `technologistCom.GetOperationById(id)` | `ComWrapper<ICamApiTechOperation>` | Find an operation by its unique identifier (GUID) |
 | `technologistCom.DeleteOperation(id)` | `void` | Remove an operation |
 | `technologistCom.MoveOperation(id, afterId)` | `void` | Move an operation right after `afterId`. Pass the root operation id to make it the first one, or the id of the last operation inside a group to place it into that group. Throws when the target position is not allowed. |
-| `technologistCom.DeletePart(partIndex)` | `void` | Remove a part from all stages |
-| `technologistCom.DeletePartStage(partIdx, stageIdx, includingNext)` | `void` | Remove a part from one (or more) stages |
-| `technologistCom.DeleteSetupStage(stageIndex)` | `void` | Remove a setup stage (must be empty) |
-| `technologistCom.CalculateToolpath(calcLinks)` | `void` | Calculate toolpath for the current operation |
-| `technologistCom.CalculateAllOperationsToolpath(calcLinks)` | `void` | Calculate toolpaths for all operations |
-| `technologistCom.ResetToolpath()` | `void` | Clear toolpath of the current operation |
-| `technologistCom.ResetAllOperationsToolpath()` | `void` | Clear toolpaths of all operations |
+| `technologistCom.CopyOperation(sourceId, afterId = "")` | `ComWrapper<ICamApiTechOperation>` | Copy the operation with its sub-tree — the same copy-paste the user does in the operations tree. The copy is inserted right after `afterId`; `""` = right after the source operation, the root operation id = make the copy the first one. Returns the copy |
+| `technologistCom.ExportOperation(id, filePath)` | `void` | Save the operation with its sub-tree to an `.eop` file, for a later `ImportOperation` |
+| `technologistCom.ImportOperation(filePath, afterId = "")` | `ComWrapper<IListString>` | Import operations from an `.eop` file, inserting them right after `afterId` (`""` = append to the end of the tree). Returns the ids of the inserted operations |
+| `technologistCom.DeletePart(partIndex)` | `void` | Remove a part from all setup stages |
+| `technologistCom.DeletePartStage(partIdx, stageIdx, includingNext)` | `void` | Remove a part from the setup stage; `includingNext = true` also removes it from all stages after that one |
+| `technologistCom.DeleteSetupStage(stageIndex)` | `void` | Remove a setup stage — only possible when there are no parts inside |
+| `technologistCom.GetPartStageOperation(partIndex, stageIndex)` | `ComWrapper<ICamApiTechOperation>` | The operation-tree node of a part/stage combination (the part-stage object also implements `ICamApiTechOperation`); null wrapper if the combination does not exist |
+| `technologistCom.CalculateToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpath of the current operation |
+| `technologistCom.CalculateAllOperationsToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpaths of all operations of the project |
+| `technologistCom.ResetToolpath()` | `void` | Reset toolpath of the current operation |
+| `technologistCom.ResetAllOperationsToolpath()` | `void` | Reset toolpaths of all operations |
+| `technologistCom.ResetToolpathLocked()` / `SetResetToolpathLocked(value)` | `bool` / `void` | Application-wide toolpath reset lock — see [below](#toolpath-reset-lock) |
 | `technologistCom.SwitchOperationEnability()` | `void` | Toggle the `Enabled` state of the current operation |
-| `technologistCom.GetActiveReorderingModeOfTechnology()` | `TCamApiReorderingMode` | Active mode for technology design |
-| `technologistCom.GetActiveReorderingModeOfSimulation()` | `TCamApiReorderingMode` | Active mode for simulation |
+| `technologistCom.GetActiveReorderingModeOfTechnology()` | `TCamApiReorderingMode` | Active mode when designing the technology |
+| `technologistCom.GetActiveReorderingModeOfSimulation()` | `TCamApiReorderingMode` | Active mode when simulating the technology |
 | `technologistCom.OperationCatalogList()` | `ComWrapper<ICamApiOperationCatalogList>` | Operation catalogs of the "New operation" window (see below) |
+| `technologistCom.RegisterToolpathCalculatedHandler(handlerIdent, onCalculated)` / `UnregisterHandler(handlerIdent)` | `object` / `void` | Technologist events — see [below](#technologist-events) |
 
-`TCamApiReorderingMode` values: `rmDesigned` (0) — original design order; `rmReordered` (1) — optimised order.
+`TCamApiReorderingMode` values: `rmDesigned` (0) — original design order; `rmReordered` (1) — order reordered for optimisation.
+
+**Direct access:** `CurrentOperation` is a read/write property (`SetCurrentOperation` sets it).
+
+### Toolpath reset lock
+
+`ICamApiTechnologist.ResetToolpathLocked` (helpers `technologistCom.ResetToolpathLocked()` /
+`SetResetToolpathLocked(bool)`). While set, an operation's toolpath body and its `Calculated`
+flag are held through a reset; links and simulation are still dropped and the body is recomputed
+on the next calculation. A structural machine change and an explicit reset command override it.
+The lock is **application-wide, not per operation**, and is persisted between sessions.
+
+It supersedes `ICamApiTechOperation.ResetToolpathLocked`, which is obsolete: its getter reports
+this same value and its setter does nothing.
+
+### Technologist events
+
+Register through `ICamApiTechnologist.RegisterHandler(handlerIdent, handler, events, out status)`
+/ `UnregisterHandler(handlerIdent, out status)`; the handler object implements
+`ICamApiEventHandler` plus:
+
+| Interface | Method | Fires |
+|---|---|---|
+| `ICamApiHandlerTechnologistOperationAdded` | `OperationAdded(handlerIdent, operation)` | Right after a new operation is added |
+| `ICamApiHandlerTechnologistToolpathCalculated` | `ToolpathCalculated(handlerIdent, operation)` | Right after the body toolpath of any operation of the technology is (re)computed — whenever `ICamApiHandlerTechOperationToolpathCalculated` of that operation fires. Only a synchronous handler is accepted (`GetAsyncMode` returns `false`) |
+
+```csharp
+// field: keeps the handler alive while subscribed
+_toolpathHandler = technologistCom.RegisterToolpathCalculatedHandler("MyPlugin.Toolpath", opCom =>
+{
+    // runs synchronously on the thread that calculated the toolpath;
+    // opCom is disposed right after the callback returns
+    Console.WriteLine("Calculated: " + opCom.FullName());
+});
+
+// later
+technologistCom.UnregisterHandler("MyPlugin.Toolpath");
+```
 
 ### Code example — create an operation and calculate all toolpaths
 
@@ -175,6 +292,22 @@ projectCom.SetOperationTool(newOpCom.Id(), "11");
 // Calculate all toolpaths
 technologistCom.ResetAllOperationsToolpath();
 technologistCom.CalculateAllOperationsToolpath(calcLinksBetweenOperations: true);
+```
+
+### Code example — copy, export and import operations
+
+```csharp
+// Copy right after the source operation
+using var copyCom = technologistCom.CopyOperation(newOpCom.Id());
+
+// Save the operation (with its sub-tree) and bring it back at the end of the tree
+technologistCom.ExportOperation(newOpCom.Id(), @"C:\Temp\roughing.eop");
+using var insertedIdsCom = technologistCom.ImportOperation(@"C:\Temp\roughing.eop");
+foreach (var id in insertedIdsCom.AsEnumerable())
+{
+    using var importedCom = technologistCom.GetOperationById(id);
+    Console.WriteLine("Imported: " + importedCom.FullName());
+}
 ```
 
 **Reference examples:**
@@ -207,8 +340,8 @@ The **operation catalog** is the tree shown in the "New operation" window: named
 | Helper method | Description |
 |---|---|
 | `listCom.Count()` | Number of catalogs |
-| `listCom.Catalog(i)` | Catalog by index |
-| `listCom.EnumerateCatalogs()` | LINQ-compatible enumeration |
+| `listCom.Catalog(i)` | Catalog by index in `[0, Count)` |
+| `listCom.EnumerateCatalogs()` | Enumeration of `Catalog(0..Count-1)`. Unlike the iterator-based enumerations, it does **not** dispose the yielded wrappers — dispose each one yourself |
 | `listCom.BeginUpdate()` / `listCom.EndUpdate()` | Batch edits — persist once at the outermost `EndUpdate` (nestable). Outside a pair each edit persists immediately |
 | `listCom.CreateCatalog(name)` | New catalog as a copy of the active one |
 | `listCom.DeleteCatalog(catalogCom)` | Delete a catalog |
@@ -219,8 +352,8 @@ The **operation catalog** is the tree shown in the "New operation" window: named
 | Helper method | Description |
 |---|---|
 | `catalogCom.Id()` / `catalogCom.Name()` / `catalogCom.SetName(v)` | Identity and display name |
-| `catalogCom.IsActive()` / `catalogCom.Activate()` | Query / make it the current configuration |
-| `catalogCom.GetItems()` / `catalogCom.EnumerateItems()` | Iterate items (groups and operations, depth-first) |
+| `catalogCom.IsActive()` / `catalogCom.Activate()` | Query / make it the current configuration (**Direct access:** `IsActive` is read/write — set it to `true` to activate) |
+| `catalogCom.GetItems()` / `catalogCom.EnumerateItems()` | Iterate items (groups and operations, depth-first); `EnumerateItems` disposes each yielded wrapper when the loop advances |
 | `catalogCom.FindOperation(typeId)` | Operation entry for a type id anywhere in the tree (null wrapper if none) |
 | `catalogCom.AddGroup(parentCom?, index, caption)` | Add a group under a parent (`null` = top level; out-of-range index = append) |
 | `catalogCom.MoveItem(itemCom, newParentCom?, index)` | Reparent / reorder an item |
@@ -231,12 +364,12 @@ The **operation catalog** is the tree shown in the "New operation" window: named
 | Helper method | Description |
 |---|---|
 | `itemCom.Id()`, `itemCom.Kind()`, `itemCom.Order()` | Identity, group/operation kind, sort key |
-| `itemCom.Caption()` / `itemCom.SetCaption(v)` | Localized caption (settable for groups) |
+| `itemCom.Caption()` / `itemCom.SetCaption(v)` | Localized caption. Settable for groups; for operations it is derived from the type |
 | `itemCom.Visible()` / `itemCom.SetVisible(v)` | Visibility in the "New operation" window |
 | `itemCom.Parent()` | Parent item (null wrapper for a top-level item) |
 | `itemCom.AsGroup()` / `itemCom.AsOperation()` | QI-cast to the facet matching `Kind` (null wrapper otherwise) |
 | `groupCom.IconFile()` / `groupCom.SetIconFile(v)` | Group icon (aliased path) |
-| `operationCom.TypeId()`, `operationCom.IsUserOperation()` | The referenced type id; whether it is a user operation |
+| `operationCom.TypeId()`, `operationCom.IsUserOperation()` | The referenced operation type id (or the user operation id when `IsUserOperation` is `true`); whether the entry references a user operation |
 
 ### Code example — add a group and hide an operation
 
@@ -252,7 +385,7 @@ try
     using var groupCom = catalogCom.AddGroup(null, int.MaxValue, "My plugin operations");
 
     // Hide every operation entry of a given type
-    foreach (var itemCom in catalogCom.EnumerateItems())
+    foreach (var itemCom in catalogCom.EnumerateItems())   // itemCom is disposed by the enumerator
     {
         if (itemCom.Kind() == TCamApiOperationCatalogItemKind.ckOperation)
         {
@@ -260,7 +393,6 @@ try
             if (opCom.TypeId() == "TSTRoughingWaterlineOp")
                 itemCom.SetVisible(false);
         }
-        itemCom.Dispose();
     }
 }
 finally
@@ -281,83 +413,103 @@ status flags, model formers, approach/retract rules, and more.
 
 ### How to obtain
 
-- From `ICamApiTechnologist`: `technologistCom.CurrentOperation()`, `technologistCom.RootOperation()`
-- From an iterator: `iteratorCom.InvokeAndWrap(it => it.Current())`
+- From `ICamApiTechnologist`: `technologistCom.CurrentOperation()`, `technologistCom.RootOperation()`,
+  `technologistCom.GetOperationById(id)`, `technologistCom.CreateOperation(...)`
+- From an iterator: `iteratorCom.InvokeAndWrap(it => it.Current())`, or the `AsEnumerable()` /
+  `EnumerateOperations(mode)` enumerations
 
 ### Key methods — .NET helper syntax
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `operationCom.Id()` | `string` | Unique identifier (GUID-string) |
-| `operationCom.OperationType()` | `string` | Type identifier string, e.g. `"TSTWaterlineOp"` |
-| `operationCom.IsGroup()` | `bool` | `true` if this node is a group/container |
+| `operationCom.Id()` | `string` | Unique identifier of the operation |
+| `operationCom.OperationType()` | `string` | Type identifier of the operation, e.g. `"TSTWaterlineOp"` |
+| `operationCom.IsGroup()` | `bool` | `true` if the operation is any kind of group and can have child operations |
+| `operationCom.UsesCSType(csType)` | `bool` | The operation works in a coordinate system of this `TCamApiOperationCSType` kind. An operation works in one kind; a group works in the kinds of its operations, so an empty group works in none |
 | `operationCom.Name()` | `string` | Display name |
 | `operationCom.SetName(value)` | `void` | Rename the operation |
 | `operationCom.Notes()` / `SetNotes(value)` | `string` | Free-form multi-line user notes |
-| `operationCom.ChannelIndex()` | `int` | Zero-based simulator channel the operation is assigned to (0 on single-channel machines) |
-| `operationCom.FullName()` | `string` | Slash-separated full path including parent groups |
-| `operationCom.Units()` | `TSTSystemUnits` | Measurement units |
-| `operationCom.LCS()` | `TST3DMatrix` | Local coordinate system |
-| `operationCom.PartIndex()` | `int` | Index of the associated part |
-| `operationCom.SetupStageIndex()` | `int` | Index of the associated setup stage |
+| `operationCom.ChannelIndex()` | `int` | Zero-based simulator channel the operation is assigned to (always 0 on single-channel machines) |
+| `operationCom.FullName()` | `string` | Slash-separated full name including parent groups |
+| `operationCom.Units()` | `TSTSystemUnits` | Measurement units of the operation |
+| `operationCom.LCS()` | `TST3DMatrix` | Local coordinate system of the operation |
+| `operationCom.PartIndex()` | `int` | Index of the part (inside the technologist) the operation relates to |
+| `operationCom.SetupStageIndex()` | `int` | Index of the setup stage (inside the technologist) the operation relates to |
 | `operationCom.Enabled()` | `bool` | `false` means the operation is blocked from calculation |
 | `operationCom.Calculated()` | `bool` | Toolpath has been calculated |
-| `operationCom.Simulated()` | `bool` | Simulation has been run |
-| `operationCom.IsError()` | `bool` | Any error is present |
-| `operationCom.IsRapidError()` | `bool` | Rapid-feed contact with workpiece |
-| `operationCom.IsHolderError()` | `bool` | Holder collision |
-| `operationCom.IsCompensationError()` | `bool` | Compensation value too large |
-| `operationCom.IsPlungeError()` | `bool` | Plunge angle too large |
-| `operationCom.IsTravelError()` | `bool` | Axis travel exceeded |
-| `operationCom.IsCollisionError()` | `bool` | Machine node collision |
-| `operationCom.IsGougeError()` | `bool` | Part gouge detected |
-| `operationCom.IsToolOverloadError()` | `bool` | Tool overload |
-| `operationCom.IsTurnDirectionError()` | `bool` | Wrong spindle turn direction |
-| `operationCom.IsMachiningResultCalculated()` | `bool` | Machining result (stock removal) is computed |
+| `operationCom.Simulated()` | `bool` | The operation has been simulated |
+| `operationCom.IsError()` | `bool` | Error in calculating the toolpath or in simulation |
+| `operationCom.IsRapidError()` | `bool` | "Contact with workpiece on rapid feed" — the tool engages the workpiece at rapid feed |
+| `operationCom.IsHolderError()` | `bool` | "Contact workpiece with holder" — the holder, not the cutting edge, touches the workpiece |
+| `operationCom.IsCompensationError()` | `bool` | "Radius compensation value is too much" (G41/G42 exceeds the limit) |
+| `operationCom.IsPlungeError()` | `bool` | "The ramp angle too high" — plunge steeper than the strategy allows |
+| `operationCom.IsTravelError()` | `bool` | "Axis travel over the limits" |
+| `operationCom.IsCollisionError()` | `bool` | "Collision of machine nodes" |
+| `operationCom.IsGougeError()` | `bool` | "Gouge of the part" — overcut outside the intended toolpath region |
+| `operationCom.IsToolOverloadError()` | `bool` | "Tool overload" — cutting load exceeds the configured limit |
+| `operationCom.IsTurnDirectionError()` | `bool` | "Inappropriate tool and spindle rotation direction" |
+| `operationCom.IsMachiningResultCalculated()` | `bool` | The machining result is calculated for this operation |
 | `operationCom.NeedDeleteChips()` | `bool` | `true` if chips need to be deleted before this operation |
-| `operationCom.OperationTag()` / `SetOperationTag(value)` | `string` | User-defined tag; not used by ENCY |
-| `operationCom.HasToolpath()` | `bool` | `true` if the operation has a calculated toolpath that can be exported (groups return `false`; uncalculated return `false`) |
+| `operationCom.OperationTag()` / `SetOperationTag(value)` | `string` | Invisible text tag, empty by default; free for your own use (ENCY does not use it) |
+| `operationCom.HasToolpath()` | `bool` | `true` if the operation has its own calculated toolpath that can be exported (groups return `false`; uncalculated return `false`) |
 | `operationCom.ExportToolpath(receiver)` | `void` | Stream the toolpath to an `ICamApiExportToolpathReceiver` implementation |
 | `operationCom.GetParentOperation(mode)` | `ComWrapper<ICamApiTechOperation>` | Parent node in the tree for the given `TCamApiReorderingMode` |
 | `operationCom.GetFirstChildOperation(mode)` | `ComWrapper<ICamApiTechOperation>` | First child for the given mode (or null) |
 | `operationCom.GetNextSiblingOperation(mode)` | `ComWrapper<ICamApiTechOperation>` | Next sibling for the given mode (or null) |
-| `operationCom.GetTimeStatistics()` | `TCamApiTechOperationTimeStatistics` | Rapid / idle / work / auxiliary time in seconds |
+| `operationCom.GetTimeStatistics()` | `TCamApiTechOperationTimeStatistics` | Rapid / idle / work / auxiliary time in seconds — see [Toolpath statistics](#toolpath-statistics) |
 | `operationCom.GetBlocksStatistics()` | `TCamApiTechOperationBlocksStatistics` | Count of lines, arcs, multi-gotos, feed blocks, total blocks |
-| `operationCom.GetLengthStatistics()` | `TCamApiTechOperationLengthStatistics` | Lengths of work/rapid/return/engage/retract/plunge segments |
-| `operationCom.ToolEntity()` | `ComWrapper<ICamApiMachiningTool>` | Tool assigned to this operation |
-| `operationCom.XMLProp()` | `ComWrapper<IST_XMLPropPointer>` | Live XML property bag (read/write) |
-| `operationCom.SaveToXmlProp()` | `ComWrapper<IST_XMLPropPointer>` | Snapshot of current properties into a new XML structure |
-| `operationCom.LoadFromXmlProp(xmlProp)` | `void` | Apply an XML property bag to the operation |
-| `operationCom.GetPropIterator(pageId)` | `ComWrapper<IST_CustomPropIterator>` | Iterate typed properties on a given page |
-| `operationCom.ApproachRule()` | `string` | Approach move rule (see format below) |
-| `operationCom.SetApproachRule(value)` | `void` | Set approach move rule |
-| `operationCom.ReturnRule()` | `string` | Retract move rule |
-| `operationCom.SetReturnRule(value)` | `void` | Set retract move rule |
-| `operationCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine assigned to this operation |
-| `operationCom.MachineConfiguration()` | `ComWrapper<ICamApiMachineConfiguration>` | Machine configuration |
-| `operationCom.WorkpieceCoordinateSystem()` | `ComWrapper<ICamApiWorkpieceCoordinateSystem>` | Workpiece CS |
-| `operationCom.ModelFormerJobAssignment()` | `ComWrapper<ICamApiModelFormer>` | Job assignment geometry |
-| `operationCom.ModelFormerPart()` | `ComWrapper<ICamApiModelFormer>` | Part geometry |
-| `operationCom.ModelFormerWorkpiece()` | `ComWrapper<ICamApiModelFormer>` | Workpiece/stock geometry |
-| `operationCom.ModelFormerRestrictions()` | `ComWrapper<ICamApiModelFormer>` | Restriction surfaces |
-| `operationCom.ModelFormerFixtures()` | `ComWrapper<ICamApiModelFormer>` | Fixture geometry |
-| `operationCom.Technologist()` | `ComWrapper<ICamApiTechOperationOwner>` | Back-reference to the owning technologist (cast to `ICamApiTechnologist` if needed) |
-| `operationCom.ResetToolpathLocked()` | `bool` | Whether the toolpath is frozen against reset/recalculation |
-| `operationCom.SetResetToolpathLocked(value)` | `void` | Freeze the toolpath — `Calculate` and reset commands then keep the computed toolpath instead of clearing it |
+| `operationCom.GetLengthStatistics()` | `TCamApiTechOperationLengthStatistics` | Lengths of work / rapid / return / engage / retract / plunge / … moves |
+| `operationCom.GetVolumeStatistics()` | `TCamApiTechOperationVolumeStatistics` | Workpiece and machining-result volumes, volume removal rate |
+| `operationCom.GetStocks()` | `TCamApiTechOperationStocks` | Machining allowances: profile, axial, radial |
+| `operationCom.GetFeedValue(feedType)` / `SetFeedValue(…)` / `SetFeedOutputMeasurement(…)` | | Feeds — see [Feeds](#feeds) |
+| `operationCom.GetCoolantTubesCount()` / `GetCoolantTubeInfo(i)` / `GetCoolantTubeState(i)` / `SetCoolantTubeState(i, on)` | | Coolant — see [Coolant tubes](#coolant-tubes) |
+| `operationCom.GetSpindleState()` / `SetSpindle…` | | Spindle — see [Spindle state](#spindle-state) |
+| `operationCom.ToolEntity()` | `ComWrapper<ICamApiMachiningTool>` | Machining tool of the operation; cast it to other interfaces depending on the tool type |
+| `operationCom.XMLProp()` | `ComWrapper<IST_XMLPropPointer>` | The operation's XML property tree — see [Reading and writing XML properties](#reading-and-writing-xml-properties) |
+| `operationCom.SaveToXmlProp()` | `ComWrapper<IST_XMLPropPointer>` | Operation properties saved to an XML structure |
+| `operationCom.LoadFromXmlProp(xmlProp)` | `void` | Update the operation properties from XML — its own `XMLProp` or the `XMLProp` of another operation |
+| `operationCom.GetPropIterator(pageId)` | `ComWrapper<IST_CustomPropIterator>` | Iterate the typed properties of the operation on a given page |
+| `operationCom.ApproachRule()` | `string` | Approach move before the operation start (see format below) |
+| `operationCom.SetApproachRule(value)` | `void` | Set the approach move rule |
+| `operationCom.ReturnRule()` | `string` | Return move after the operation end |
+| `operationCom.SetReturnRule(value)` | `void` | Set the return move rule |
 | `operationCom.ApproachCalculated()` | `bool` | The approach move has been calculated |
 | `operationCom.ReturnCalculated()` | `bool` | The return move has been calculated |
-| `GetOperationDefaults()` | `string` | JSON path→value map of defaults the operation materialised at creation that diverge from the schema/formula default (empty when none). No helper — use `Invoke` |
+| `operationCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine instance |
+| `operationCom.MachineConfiguration()` | `ComWrapper<ICamApiMachineConfiguration>` | Machine configuration for the operation — see [tools-machine.md](tools-machine.md#icamapimachineconfiguration) |
+| `operationCom.InitMachineEvaluator(evaluatorCom)` | `void` | Initialize a machine evaluator (`ICamApiMachineEvaluator`, see [tools-machine.md](tools-machine.md#icamapimachineevaluator)) to the state of this operation |
+| `operationCom.WorkpieceCoordinateSystem()` | `ComWrapper<ICamApiWorkpieceCoordinateSystem>` | Workpiece coordinate system of the operation |
+| `operationCom.ModelFormerJobAssignment()` | `ComWrapper<ICamApiModelFormer>` | Model formers of the job assignment (for drilling operations — their holes) |
+| `operationCom.ModelFormerPart()` | `ComWrapper<ICamApiModelFormer>` | Model formers of the part |
+| `operationCom.ModelFormerWorkpiece()` | `ComWrapper<ICamApiModelFormer>` | Model formers of the operation's **workpiece** (stock). `ModelFormerWorkpiece().GetBoundingBox(lcs)` gives the workpiece box in the given coordinate system |
+| `operationCom.ModelFormerRestrictions()` | `ComWrapper<ICamApiModelFormer>` | Model formers of the restrictions |
+| `operationCom.ModelFormerFixtures()` | `ComWrapper<ICamApiModelFormer>` | Model formers of the fixtures |
+| `operationCom.ModelFormerHoles()` | `ComWrapper<ICamApiModelFormer>` | Plunge points of the operation: pre-drilled holes the tool enters the material through instead of the plunge strategy. Holes are added through `ICamApiModelFormerWithHoles`. Null wrapper when the operation does not take plunge points |
+| `operationCom.Technologist()` | `ComWrapper<ICamApiTechOperationOwner>` | Owning technologist; cast it to `ICamApiTechnologist` (`ownerCom.AsInstanceOf<ICamApiTechnologist>()`) |
+| `operationCom.McdTree()` / `RecoveryMcdTree()` | `ComWrapper<ICamApiMcdTree>` | Machine-side toolpath tree — see [MCD tree](#mcd-tree-machine-side-cldata) |
+| `operationCom.GetUserParameters()` | `ComWrapper<ICamApiUserParametersList>` | Header/tail template parameters — see [User parameters](#user-parameters) |
+| `operationCom.RevertToCalculatedInputs()` and related | | See [Reverting to the calculated inputs](#reverting-to-the-calculated-inputs) |
+| `operationCom.GetRedundantAxesOptimizer()` | `ComWrapper<ICamApiRedundantAxesOptimizer>` | See [Redundant axes optimizer](#redundant-axes-optimizer--icamapiredundantaxesoptimizer) |
+| `operationCom.AsWithGCode()` | `ComWrapper<ICamApiTechOperationWithGCode>` | G-code based operations only — see [below](#g-code-based-operations--icamapitechoperationwithgcode) |
+| `GetOperationDefaults()` | `string` | JSON path→value map of defaults the operation materialised at creation that diverge from the schema/formula default (empty when none). No helper — `operationCom.Invoke(op => op.GetOperationDefaults())` |
+| `ResetToolpathLocked` | `bool` | **Obsolete.** The lock is application-wide: use [`technologistCom.ResetToolpathLocked()` / `SetResetToolpathLocked(value)`](#toolpath-reset-lock). The operation's getter reports the application-wide value, its setter does nothing (the helpers `operationCom.ResetToolpathLocked()` / `SetResetToolpathLocked()` are marked `[Obsolete]`) |
 
-**Approach/retract rule format.** The string value follows CLData notation:
+The model formers are detailed in
+[nc-simulation.md](nc-simulation.md#icamapimodelformer-family--geometry-model-assignment).
 
-| Value | Meaning |
-|---|---|
-| `[AUTO]` | Avoid collisions automatically |
-| `[FromPrev]` | Approach from / retract to previous position |
-| `[FromRoot]` | Approach from / retract to root (safe) position |
-| `[SHORT]` | Short approach/retract |
-| `[Default]` | Use operation default |
-| `G53 A1(v) A2(v) ...` | Custom absolute axis positions in machine CS |
+**`TCamApiOperationCSType`:** `ocsMill` (0) — milling coordinate system; `ocsLathe` (1) — turning
+coordinate system.
+
+**Approach/retract rule format.** The string value is a CLData line; the IDL lists these formats:
+
+| Value | Approach (`ApproachRule`) | Return (`ReturnRule`) |
+|---|---|---|
+| `[AUTO]` | Avoid collisions | Avoid collisions |
+| `[FromPrev]` | Approach from the previous position | Retract to the root position |
+| `[FromRoot]` | Approach from the root position | Retract to the safe position |
+| `[SHORT]` | Short approach | Short retract |
+| `[Default]` | Default approach | Default retract |
+| `G53 A1(2) A2(3) A3(4) A4(5) A5(6) A6(7) E1(1)` | Custom approach by absolute axis positions in the machine coordinate system | Custom retract by absolute axis positions in the machine coordinate system |
 
 ### Custom approach/return as a command list
 
@@ -365,27 +517,35 @@ Instead of hand-building the CLData string, a custom transition can be edited st
 as an ordered list of commands, each a position type plus per-axis values. This is the same
 model the operation's Approach/Return UI edits.
 
+There is no helper for these interfaces — use `Invoke`:
+
 ```csharp
+static void Check(TResultStatus status)
+{
+    if (status.Code == TResultStatusCode.rsError)
+        throw new Exception(status.Description);
+}
+
 // Seeded from the current approach regardless of whether it is already custom
 bool wasCustom = operationCom.Invoke(op =>
 {
     var isCustom = op.GetApproachRuleIsCustom(out var rule, out var status);
-    if (status.Code == TResultStatusCode.rsError)
-        throw new Exception(status.Description);
+    Check(status);
 
     using var ruleCom = ComWrapper.Create(rule);
     using var cmdCom = ruleCom.InvokeAndWrap(r =>
-        r.AddCommand(TCamApiApproachReturnPositionType.aprtGoto, out var s));
+        (r.AddCommand(TCamApiApproachReturnPositionType.aprtGoto, out var s), s));
 
     cmdCom.Invoke(c =>
     {
         c.SetAxisValue(2, 50.0, out var s1);   // Z = 50
+        Check(s1);
         c.SetAxisAuto(0, out var s2);          // X from the operation's final position
+        Check(s2);
     });
 
     op.SetApproachRuleIsCustom(rule, out var setStatus);
-    if (setStatus.Code == TResultStatusCode.rsError)
-        throw new Exception(setStatus.Description);
+    Check(setStatus);
     return isCustom;
 });
 ```
@@ -438,38 +598,51 @@ axis outside the current tool-workpiece chain.
 
 ### Reading and writing XML properties
 
-The `XMLProp` property returns a live `IST_XMLPropPointer` (wrapped in `ComWrapper`).
-Changes made inside an `Invoke` call are applied directly to the operation — no
-`LoadFromXmlProp` call is needed for the *live* prop.
+The `XMLProp` property returns the operation's own `IST_XMLPropPointer` — the values of the
+XML file describing the operation. Writes land in that tree; the IDL states that
+`LoadFromXmlProp` is the call that **applies** the changes to the operation, so pass the edited
+prop back after a batch of edits:
 
 ```csharp
 using var xmlPropCom = operationCom.XMLProp();
-xmlPropCom.Invoke(xmlProp =>
-{
-    // Read
-    bool isRoughing = xmlProp.Bol["Roughing"];
-    string strategy  = xmlProp.Str["Strategy"];
-    int    stepCount = xmlProp.Int["StepCount"];
-    double stepSize  = xmlProp.Flt["RoughingStep"];
 
-    // Write
-    xmlProp.Bol["Roughing"]      = true;
-    xmlProp.Str["Strategy"]      = "Equidistant";
-    xmlProp.Int["StepCount"]     = 8;
-    xmlProp.Str["UniteType"]     = "ByLevel";
-    xmlProp.Flt["RoughingStep"]  = 10.0;
-});
+// Read
+bool   isRoughing = xmlPropCom.Bol("Roughing");
+string strategy   = xmlPropCom.Str("Strategy");
+int    stepCount  = xmlPropCom.Int("StepCount");
+double stepSize   = xmlPropCom.Flt("RoughingStep");
+
+// Write
+xmlPropCom.SetBol("Roughing", true);
+xmlPropCom.SetStr("Strategy", "Equidistant");
+xmlPropCom.SetInt("StepCount", 8);
+xmlPropCom.SetStr("UniteType", "ByLevel");
+xmlPropCom.SetFlt("RoughingStep", 10.0);
+
+// Apply the edits to the operation
+operationCom.LoadFromXmlProp(xmlPropCom);
 ```
 
-Accessors on `IST_XMLPropPointer`:
+> **`LoadFromXmlProp` reloads the whole operation from the XML.** Typed edits made through the
+> operation's own members after you took `XMLProp` are overwritten by the values in the tree. Either
+> make all edits through `XMLProp` and call `LoadFromXmlProp` once, or call `LoadFromXmlProp` first
+> and make the typed edits after it.
 
-| Accessor | .NET type | Description |
+Helpers on `ComWrapper<IST_XMLPropPointer>` (`XMLPropPointerHelper`):
+
+| Helper | .NET type | Description |
 |---|---|---|
-| `xmlProp.Bol[key]` | `bool` | Boolean value |
-| `xmlProp.Int[key]` | `int` | Integer value |
-| `xmlProp.Flt[key]` | `double` | Floating-point value |
-| `xmlProp.Str[key]` | `string` | String value |
-| `xmlProp.Arr[key]` | sub-prop | Sub-array / nested node |
+| `Bol(name)` / `SetBol(name, value)` | `bool` | Boolean value |
+| `Int(name)` / `SetInt(name, value)` | `int` | Integer value |
+| `Flt(name)` / `SetFlt(name, value)` | `double` | Floating-point value |
+| `Str(name)` / `SetStr(name, value)` | `string` | String value |
+| `Arr(name)` | `ComWrapper<IST_XMLPropArray>` | Array property |
+| `PropExists(name)` | `bool` | Whether the property exists |
+
+The getters and setters above **throw when the property does not exist**; each has an overload
+with a trailing `ignoreMissing` flag (`Bol(name, true)` returns `false`, `SetBol(name, value, true)`
+skips, `Arr(name, true)` returns a null wrapper). Inside `xmlPropCom.Invoke(x => …)` the raw
+indexers `x.Bol[name]`, `x.Int[name]`, `x.Flt[name]`, `x.Str[name]`, `x.Arr[name]` are available.
 
 To copy properties from one operation to another:
 
@@ -485,68 +658,80 @@ destOpCom.LoadFromXmlProp(savedXml);
 
 ### Feeds
 
-Per-operation feed values for each `TFeedTypeFlag` (working, rapid, plunge, engage, retract, return, approach, …) can be read and written with a measurement-aware API.
+Per-operation feed values for each feed type (`TFeedTypeFlag`: `affWorking`, `affRapid`,
+`affPlunge`, `affEngage`, `affRetract`, `affReturn`, `affApproach`, … — full list in
+[nc-simulation.md](nc-simulation.md#feed-commands)) can be read and written with a
+measurement-aware API. `GetFeedValue` returns the value in all units, recalculated by spindle
+speed, tool teeth count and working feed; it returns zero values if the feed type is not
+applicable.
 
 ```csharp
 // Read the working feed value
-var info = opCom.Invoke(op => op.GetFeedValue(TFeedTypeFlag.fftWorking, out var status));
+TCamApiFeedInfo info = opCom.GetFeedValue(TFeedTypeFlag.affWorking);
 Console.WriteLine($"{info.Measurement}: perMin={info.ValuePerMinute}, perRev={info.ValuePerRevolution}");
 
 // Set working feed to 250 mm/min, letting ENCY recalculate other measurements
-opCom.Invoke(op => op.SetFeedValue(
-    TFeedTypeFlag.fftWorking,
-    TCamApiFeedMeasurement.cfmPerMinute,
-    250.0,
-    out var status));
+opCom.SetFeedValue(TFeedTypeFlag.affWorking, TCamApiFeedMeasurement.cfmPerMinute, 250.0);
 
 // Change the units the feed is output in CLData (no recalculation)
-opCom.Invoke(op => op.SetFeedOutputMeasurement(
-    TFeedTypeFlag.fftWorking,
-    TCamApiFeedMeasurement.cfmPerRevolution,
-    out var status));
+opCom.SetFeedOutputMeasurement(TFeedTypeFlag.affWorking, TCamApiFeedMeasurement.cfmPerRevolution);
 ```
 
-**`TCamApiFeedMeasurement`:** `cfmPerMinute` (mm/min or in/min, G94) · `cfmPerRevolution` (G95) · `cfmPerTooth` · `cfmPercentage` · `cfmRapid`.
+**`TCamApiFeedMeasurement`:** `cfmPerMinute` (0) — mm/min or inch/min (G94) · `cfmPerRevolution` (1) —
+mm/rev or inch/rev (G95) · `cfmPerTooth` (2) — mm/tooth · `cfmPercentage` (3) — percentage of the
+working feed · `cfmRapid` (4) — rapid traverse (used when the feed can be rapid).
 
-**`TCamApiFeedInfo` fields:** `Measurement`, `ValuePerMinute`, `ValuePerRevolution`, `ValuePerTooth`, `ValuePercent`.
+**`TCamApiFeedInfo` fields:** `Measurement` (units selected for the feed in the operation),
+`ValuePerMinute`, `ValuePerRevolution`, `ValuePerTooth`, `ValuePercent`. Unselected units are
+recalculated; `0` means the value cannot be calculated.
 
 ### Coolant tubes
 
 Coolant configuration is per-machine (the machine declares up to 20 coolant tubes); the operation stores on/off state per tube.
 
 ```csharp
-int tubeCount = opCom.Invoke(op => op.GetCoolantTubesCount());
+int tubeCount = opCom.GetCoolantTubesCount();
 for (int i = 0; i < tubeCount; i++)
 {
-    var info = opCom.Invoke(op => op.GetCoolantTubeInfo(i, out var st)); // Name, Available
-    bool on  = opCom.Invoke(op => op.GetCoolantTubeState(i, out var st));
+    TCamApiCoolantTubeInfo info = opCom.GetCoolantTubeInfo(i);   // Name, Available
+    bool on = opCom.GetCoolantTubeState(i);
     Console.WriteLine($"[{i}] {info.Name} available={info.Available} on={on}");
 }
 
 // Turn on tube 0 for the operation
-opCom.Invoke(op => op.SetCoolantTubeState(0, true, out var status));
+opCom.SetCoolantTubeState(0, true);
 ```
+
+**`TCamApiCoolantTubeInfo` fields:** `Name` — display name of the tube (from the machine
+configuration); `Available` — whether the tube is available on the current machine.
 
 ### Spindle state
 
 ```csharp
-var state = opCom.Invoke(op => op.GetSpindleState());
+TCamApiSpindleState state = opCom.GetSpindleState();
 // state.RotationMode: ssrmOff | ssrmRPM | ssrmCSS
 // state.RPMValue, SurfaceSpeedValue, MaxRPMValue
 // state.RotationDirection: srdForward | srdReverse
 // state.Range (0 = automatic gearbox)
 
-opCom.Invoke(op =>
-{
-    op.SetSpindleRotationsToRPM(12000);          // constant RPM (G97)
-    // or op.SetSpindleRotationsToCSS(300);      // constant surface speed (G96)
-    // or op.SetSpindleRotationsToOff();
-    op.SetSpindleRotationDirection(TCamApiSpindleRotationDirection.srdForward);
-    op.SetSpindleMaxRPMValue(15000);             // upper clamp for CSS mode
-    op.SetSpindleGearBoxRange(0);                // 0 = auto
-    // op.SetSpindleRotationByDefault();         // reset to tool/machine default
-});
+opCom.SetSpindleRotationsToRPM(12000);          // constant RPM (G97)
+// or opCom.SetSpindleRotationsToCSS(300);      // constant surface speed (G96)
+// or opCom.SetSpindleRotationsToOff();
+opCom.SetSpindleRotationDirection(TCamApiSpindleRotationDirection.srdForward);
+opCom.SetSpindleMaxRPMValue(15000);             // maximal RPM for the CSS mode
+opCom.SetSpindleGearBoxRange(0);                // 0 = automatic
+// opCom.SetSpindleRotationByDefault();         // reset spindle rotation to the default value
 ```
+
+**`TCamApiSpindleState` fields:** `RotationMode` (`TCamApiSpindleSpeedRotationMode`),
+`SurfaceSpeedValue` (CSS mode; m/min or ft/min depending on the current units system),
+`MaxRPMValue` (maximal RPM for the CSS mode), `RPMValue` (RPM mode), `RotationDirection`
+(`TCamApiSpindleRotationDirection`), `Range` (gear box range number, 0 = automatic).
+
+**`TCamApiSpindleSpeedRotationMode`:** `ssrmOff` (0) — spindle off; `ssrmRPM` (1) — constant RPM
+(G97); `ssrmCSS` (2) — constant surface speed (G96).
+
+**`TCamApiSpindleRotationDirection`:** `srdForward` (0) — CW, M03; `srdReverse` (1) — CCW, M04.
 
 ### Toolpath export and navigation
 
@@ -560,15 +745,30 @@ using var childCom   = opCom.GetFirstChildOperation(TCamApiReorderingMode.rmDesi
 using var siblingCom = opCom.GetNextSiblingOperation(TCamApiReorderingMode.rmDesigned);
 ```
 
+The receiver interfaces are described in
+[nc-simulation.md](nc-simulation.md#icamapiexporttoolpathreceiver--consuming-an-exported-toolpath).
+**Reference example:** [`Project/ExtensionUtilityExportInformationNet/project/main/Helpers/SaveHelper/ToolpathSaveHelper.cs`](../../Project/ExtensionUtilityExportInformationNet/project/main/Helpers/SaveHelper/ToolpathSaveHelper.cs)
+
 ### Toolpath statistics
 
-`GetTimeStatistics`, `GetBlocksStatistics`, `GetLengthStatistics` return zero values if the operation is not calculated.
+`GetTimeStatistics`, `GetBlocksStatistics`, `GetLengthStatistics` return zero values if the
+toolpath is not calculated. For time statistics, a group or the root operation sums its children,
+and the total time is the sum of the four fields.
 
 ```csharp
-var t = opCom.GetTimeStatistics();   // RapidTime, IdleWorkTime, EffectiveWorkTime, AuxiliaryTime (seconds)
-var b = opCom.GetBlocksStatistics(); // Lines, Arcs, MultiGoTo, Feeds, TotalBlocks
-var l = opCom.GetLengthStatistics(); // WorkLength, RapidLength, EngageLength, RetractLength, PlungeLength, …
+var t = opCom.GetTimeStatistics();   // TCamApiTechOperationTimeStatistics
+var b = opCom.GetBlocksStatistics(); // TCamApiTechOperationBlocksStatistics
+var l = opCom.GetLengthStatistics(); // TCamApiTechOperationLengthStatistics
+double totalSeconds = t.RapidTime + t.IdleWorkTime + t.EffectiveWorkTime + t.AuxiliaryTime;
 ```
+
+| Record | Fields |
+|---|---|
+| `TCamApiTechOperationTimeStatistics` | `RapidTime`, `IdleWorkTime`, `EffectiveWorkTime`, `AuxiliaryTime` (seconds) |
+| `TCamApiTechOperationBlocksStatistics` | `Lines`, `Arcs`, `MultiGoTo`, `Feeds`, `TotalBlocks` |
+| `TCamApiTechOperationLengthStatistics` | `WorkLength`, `RapidLength`, `ReturnLength`, `NextLength`, `FirstLength`, `EngageLength`, `RetractLength`, `PlungeLength`, `FinishLength`, `ApproachLength`, `ApproachFromSafeLength`, `ReturnToSafeLength`, `TransitionOnSafeLength`, `LongNextLength` |
+
+**Reference example:** [`Project/ExtensionUtilityExportInformationNet/project/main/Helpers/SaveHelper/OperationSaveHelper.cs`](../../Project/ExtensionUtilityExportInformationNet/project/main/Helpers/SaveHelper/OperationSaveHelper.cs)
 
 ### Volume and stock statistics
 
@@ -583,21 +783,31 @@ var s = opCom.GetStocks();           // TCamApiTechOperationStocks
 // s.Profile — along-profile / general scalar machining allowance
 // s.Axial   — axial stock  (0 if the operation type has no per-axis stocks)
 // s.Radial  — radial stock (0 if the operation type has no per-axis stocks)
+// zero values for group operations
 ```
+
+Per-axis stocks exist for operations such as turning and waterline; for turning, `Profile` is the
+profile allowance.
 
 ### MCD tree (machine-side CLData)
 
 After an operation is calculated, its toolpath projected onto the machine kinematics is
 available as an **MCD tree** — the same tree the user sees in the simulation panel.
 `operationCom.McdTree()` is the primary toolpath; `operationCom.RecoveryMcdTree()` is the
-toolpath restored from post-processed NC text (used when simulating by G-code). Both return a
-wrapper around `nil` for groups and uncalculated operations — check `.IsNull`.
+toolpath restored from post-processed NC text by reverse interpretation (used when simulating by
+G-code). `McdTree()` returns a wrapper around `nil` for groups and uncalculated operations
+(`HasToolpath = false`), `RecoveryMcdTree()` when the recovery toolpath is not available — check
+`.IsNull`.
 
-Each `ICamApiMcdNode` exposes `Caption()` (as shown in the tree), `Info()` (per-type detail —
-GOTO coordinates, CIRCLE/CYCLE/PPRINT parameters, empty when none), and `IsError()` (any
-simulation error on the node). The tree is walked with a depth-first iterator whose shape
-matches the geometry-tree iterator (`MoveToChild` / `MoveToSibling` / `MoveToParent` /
-`Current` / `Reset`), plus `AsEnumerable()` for a flat walk.
+Each `ICamApiMcdNode` exposes `Caption()` (as shown in the simulation tree), `Info()` (per-type
+detail — the last point coordinates of a GOTO, CIRCLE/CYCLE/PPRINT parameters; empty when none;
+the same text as the simulation tree tooltip), and `IsError()` (any simulation error on the node:
+gouge, collision, holder contact, plunge angle, axis travel, rapid contact, compensation, tool
+overload, turn direction — the operation's `Is…Error` properties aggregate them over all nodes).
+The tree is walked with a depth-first iterator whose shape matches the geometry-tree iterator
+(helpers `MoveToChild()` / `MoveToSibling()` / `MoveToParent()` / `Current()` / `Reset()`),
+plus `AsEnumerable()` for a flat walk. `Current` returns `nil` when the tree is empty or the
+iterator was invalidated by a recalculation.
 
 ```csharp
 using var mcdTreeCom = opCom.McdTree();
@@ -606,30 +816,36 @@ if (!mcdTreeCom.IsNull)
     using var iterCom = mcdTreeCom.GetNodes();      // positioned at root
     foreach (var nodeCom in iterCom.AsEnumerable()) // node auto-disposed each iteration
     {
+        if (nodeCom.IsNull)
+            continue;
         if (nodeCom.IsError())
             Console.WriteLine($"[ERR] {nodeCom.Caption()}  {nodeCom.Info()}");
     }
 }
 ```
 
+**Reference example:** [`GCodeGeneration/AptArcsNet/project/main/Service/AptArcsService.cs`](../../GCodeGeneration/AptArcsNet/project/main/Service/AptArcsService.cs)
+
 ### User parameters
 
 `operationCom.GetUserParameters()` returns a live, editable `ICamApiUserParametersList` of
-name/value/comment string triples used in the operation's header/tail templates. It returns a
+name/value/comment string triples used in the operation's header/tail templates. Changes are
+written straight into the operation and saved with the project. It returns a
 wrapper around `nil` (no error) for operations that have no MCD template — groups, the root
 operation, and toolpath-less types — so check `.IsNull`.
 
 | List helper | Description |
 |---|---|
 | `listCom.Count()` | Number of parameters |
-| `listCom.GetItem(i)` | Parameter at index `0..Count-1` |
+| `listCom.GetItem(i)` | Parameter at index `0..Count-1`; throws when the index is out of range |
 | `listCom.FindByName(name)` | Parameter by name, or a wrapper around `nil` (check `.IsNull`) |
 | `listCom.IndexOf(name)` | Index of a parameter, or `-1` |
 | `listCom.Add(name, value, comment="")` | Add, or update value/comment if the name exists; returns the parameter |
 | `listCom.Delete(name)` | Remove by name; `false` if absent |
+| `operationCom.UpsertUserParameterValue(name, value)` | Operation-level helper: update the value of an existing parameter (its comment is kept) or create it; does nothing when the operation has no list |
 
 A parameter exposes `Name()` (read-only identity), `Value()`/`SetValue()`, and
-`Comment()`/`SetComment()`.
+`Comment()`/`SetComment()` (empty if none).
 
 ```csharp
 using var paramsCom = opCom.GetUserParameters();
@@ -644,24 +860,167 @@ if (!paramsCom.IsNull)
 }
 ```
 
+**Reference example:** [`Technologist/Operation/OperationUserParametersNet/project/main/OperationUserParameters.cs`](../../Technologist/Operation/OperationUserParametersNet/project/main/OperationUserParameters.cs)
+
+### Reverting to the calculated inputs
+
+When an operation is calculated, ENCY captures its inputs. If the inputs are edited afterwards
+while the toolpath lags behind them, they can be restored so the computed toolpath stays valid
+without a recalculation — the Revert button and the per-row Revert command of the UI.
+
+| Helper method | Description |
+|---|---|
+| `operationCom.RevertToCalculatedInputsAvailable()` | `true` when a calculated-input snapshot exists, the current inputs differ from it, **and** the toolpath lags behind them. With the application-wide [toolpath reset lock](#toolpath-reset-lock) off, an edit resets the toolpath at once, so there is nothing to revert to and this stays `false` |
+| `operationCom.RevertToCalculatedInputs()` | Restore all inputs to the captured state. Throws when no calculated state has been captured yet |
+| `operationCom.IsInputPathRevertable(path)` | `true` when the input named by `path` differs from the captured state and the toolpath lags behind (same lock precondition) |
+| `operationCom.RevertInputPathToCalculatedInputs(path)` | Restore a single input, leaving the other edited inputs alone. `path` is dotted and relative to the operation properties root, e.g. `"Feeds.Working"`. Throws when no calculated state is captured or the path does not name an input of this operation |
+
+```csharp
+if (opCom.IsInputPathRevertable("Feeds.Working"))
+    opCom.RevertInputPathToCalculatedInputs("Feeds.Working");
+```
+
+### G-code based operations — ICamApiTechOperationWithGCode
+
+An operation whose job assignment is an NC program — implemented only by the G-code based milling
+(`TNCMillOp`) and turning (`TNCLatheOp`) operations. It is obtained from `ICamApiTechOperation`
+by QueryInterface, so an operation that machines geometry simply does not answer it: ask for the
+interface (`AsWithGCode()` gives a null wrapper) instead of calling and reading an error back.
+
+| Helper method | Description |
+|---|---|
+| `operationCom.AsWithGCode()` | The operation seen as a G-code based one; null wrapper otherwise |
+| `gcodeOpCom.LoadNCProgramFile(fileName)` | Load an NC program file (G-code, APT, …) — the Open button of its Job assignment tab. The text replaces the current NC program and the toolpath is reset. Throws when the file does not exist or cannot be read |
+| `gcodeOpCom.InterpreterFilePath()` | Full path of the interpreter file (`.snci`, `.sncix`) chosen for the operation — the Interpreter file row of its Strategy tab; empty when none is chosen |
+| `gcodeOpCom.SetInterpreterFilePath(filePath)` | Choose the interpreter file — the same as picking it in the Strategy tab, so the toolpath is reset. Only this operation changes: the interpreter offered to the next new operation stays as it was. Throws (operation untouched) when the path is empty, the file does not exist or is not an interpreter file |
+
+```csharp
+using var gcodeOpCom = opCom.AsWithGCode();
+if (!gcodeOpCom.IsNull)
+{
+    gcodeOpCom.SetInterpreterFilePath(interpreterPath);   // .snci / .sncix
+    gcodeOpCom.LoadNCProgramFile(ncFilePath);
+}
+```
+
+**Reference example:** [`GCodeGeneration/AptArcsNet/project/main/Service/AptArcsService.cs`](../../GCodeGeneration/AptArcsNet/project/main/Service/AptArcsService.cs)
+
+### Redundant axes optimizer — ICamApiRedundantAxesOptimizer
+
+The Redundant axes optimizer window of a robot operation without the window: Build map, Build
+graph and Update toolpath of one axis at a time. Obtained with
+`operationCom.GetRedundantAxesOptimizer()` (throws when the operation has no redundant axes data);
+it works on the machine of the project. The settings start as the operation keeps them for the
+current axis — the ones its last map was built with, or the window defaults when the axis has no
+map yet — and are written into the operation by `BuildMap` and `BuildGraph`.
+
+| Helper method | Description |
+|---|---|
+| `GetAxisCount()` | Number of axes the optimizer works on — the axis tabs of the window |
+| `GetAxisName(index)` | Name of the axis at `0..AxisCount-1`, as on its tab. Throws when the index is out of range, the operation is deleted or the project has changed |
+| `GetCurrentAxis()` | Index of the current axis — `BuildMap`, `BuildGraph` and the settings are about it. `-1` when the operation is deleted or the project has changed (the actions and map reading then fail) |
+| `SelectAxis(index)` | Make the axis current, like clicking its tab; the settings are reloaded from the operation for it |
+| `GetResolution()` / `SetResolution(v)` | Number of divisions of the axis range in the map — the Resolution field |
+| `GetStep()` / `SetStep(v)` | Map step along the toolpath, mm — the Step field. Setting it turns `StepFromToolDiameter` off |
+| `GetStepFromToolDiameter()` / `SetStepFromToolDiameter(v)` | The map step is the diameter of the operation tool; `Step` is not used |
+| `GetCheckCollisions()` / `SetCheckCollisions(v)` | Check machine collisions when building the map — the Collisions check box |
+| `GetCheckWorkpiece()` / `SetCheckWorkpiece(v)` | Check collisions with the workpiece; works with `CheckCollisions` only |
+| `GetCheckPart()` / `SetCheckPart(v)` | Check collisions with the part; works with `CheckCollisions` only |
+| `GetCheckJointLinks()` / `SetCheckJointLinks(v)` | Calculate restriction zones for the links — the Joint links check box; off by default |
+| `GetSafeDistanceX()` / `SetSafeDistanceX(v)` | Safe distance of the graph from the restricted zones along the toolpath, mm |
+| `GetSafeDistanceY()` / `SetSafeDistanceY(v)` | Safe distance along the axis, percent of the axis range of the map, up to 33.3 |
+| `BuildMap()` | Build the map of the current axis — the Build map button; returns when the map is built. Throws when the operation has no toolpath or the axis has no limits |
+| `HasMap()` | The current axis has a fully built map (built by `BuildMap` or kept by the operation); a map whose building was stopped is not counted |
+| `GetMapInfo()` | `TCamApiRedundantAxesMapInfo` of the current axis; throws when the axis has no map |
+| `GetMapRow(row)` | `TCamApiRedundantAxesMapRow` at `0..RowCount-1` |
+| `GetMapZone(row, zone)` | `TCamApiRedundantAxesMapZone` at `0..ZoneCount-1` of the row |
+| `BuildGraph()` | Build the graph of the current axis on its map — the Build graph button; the operation toolpath is reset. Throws when the axis has no map, its map is still being built, or no graph can be built on it |
+| `GetGraphPointCount()` / `GetGraphPoint(index)` | Points (`TCamApiRedundantAxesGraphPoint`) of the graph of the current axis; count is 0 when there is no graph |
+| `UpdateToolpath()` | Recalculate the operation along the built graph — the Update toolpath button |
+
+| Record | Fields |
+|---|---|
+| `TCamApiRedundantAxesMapInfo` | `RowCount` (a row is a strip of axis values, from the lowest one up), `AxisFrom` (value the first row starts at), `AxisTo` (value the last row ends at), `Cyclic` (rows cover one turn of a rotary axis and repeat every 360° within its limits), `ToolpathLength` (mm; the zones of a row lie between 0 and it) |
+| `TCamApiRedundantAxesMapRow` | `AxisValue` (where the row starts; it ends where the next row starts), `ZoneCount` (restricted zones of the row along the toolpath) |
+| `TCamApiRedundantAxesMapZone` | `Kind` (`TCamApiRedundantAxesZoneKind`), `LengthFrom`, `LengthTo` (mm along the toolpath) |
+| `TCamApiRedundantAxesGraphPoint` | `Length` (mm along the toolpath), `AxisValue` |
+
+**`TCamApiRedundantAxesZoneKind`** — why a zone is restricted (the colors of the map). The graph
+may cross `rzkNone` and `rzkA4A6Limits` zones.
+
+| Value | Meaning |
+|---|---|
+| `rzkNone` (0) | Not restricted |
+| `rzkKinematics` (1) | The machine has no kinematic solution |
+| `rzkMachineCollision` (2) | The machine collides with itself or with the fixtures |
+| `rzkOutOfReach` (3) | The tool point is out of reach of the robot |
+| `rzkOutOfLimits` (4) | An axis of the machine is out of its limits |
+| `rzkSingularity1` (5) | Singularity of the robot axis 1 |
+| `rzkSingularity3` (6) | Singularity of the robot axis 3 |
+| `rzkSingularity5` (7) | Singularity of the robot axis 5 |
+| `rzkWorkpieceCollision` (8) | The machine collides with the workpiece or the part |
+| `rzkNormalDeviation0` (9) | Deviation from the surface normal, level 0 (smallest) |
+| `rzkNormalDeviation1` (10) | Deviation from the surface normal, level 1 |
+| `rzkNormalDeviation2` (11) | Deviation from the surface normal, level 2 |
+| `rzkNormalDeviation3` (12) | Deviation from the surface normal, level 3 (largest) |
+| `rzkA4A6Limits` (13) | The robot axes 4 and 6 reach their turn limits |
+
+```csharp
+using var optimizerCom = opCom.GetRedundantAxesOptimizer();
+optimizerCom.SelectAxis(0);
+optimizerCom.SetCheckCollisions(true);
+optimizerCom.BuildMap();
+
+var map = optimizerCom.GetMapInfo();
+for (int r = 0; r < map.RowCount; r++)
+{
+    var row = optimizerCom.GetMapRow(r);
+    for (int z = 0; z < row.ZoneCount; z++)
+    {
+        var zone = optimizerCom.GetMapZone(r, z);
+        Console.WriteLine($"{row.AxisValue}: {zone.Kind} {zone.LengthFrom}..{zone.LengthTo}");
+    }
+}
+
+optimizerCom.BuildGraph();
+optimizerCom.UpdateToolpath();
+```
+
+### Operation events
+
+`ICamApiTechOperation.RegisterHandler(handlerIdent, handler, events, out status)` /
+`UnregisterHandler(handlerIdent, out status)` (no helpers); the handler object implements
+`ICamApiEventHandler` plus:
+
+| Interface | Method | Fires |
+|---|---|---|
+| `ICamApiHandlerTechOperationToolChanged` | `ToolChanged(handlerIdent, tool)` | Right after the tool of the operation is changed |
+| `ICamApiHandlerTechOperationToolpathCalculated` | `ToolpathCalculated(handlerIdent, operation)` | Right after the operation **body** toolpath is (re)computed. Only on an actual body recompute — not on a link/approach recompute, and not when the [reset lock](#toolpath-reset-lock) keeps a frozen toolpath. For all operations at once use the [technologist event](#technologist-events) |
+
+`CAMAPI.TechOperation` also declares three handler interfaces without a `handlerIdent` parameter:
+
+| Interface | Method | Called |
+|---|---|---|
+| `ICamApiHandlerTechOperationInitModelFormers` | `InitModelFormers(modelFormer)` | When the models of the job assignment are initialized |
+| `ICamApiHandlerTechOperationLoadFromXmlProp` | `LoadFromXmlProp(xmlProp)` | Just after the operation properties are read from the XML describing the operation |
+| `ICamApiHandlerTechOperationSaveToXmlProp` | `SaveToXmlProp(xmlProp)` | When the operation properties are saved to the XML describing the operation |
+
 ### Code example — create, configure, and check an operation
 
 ```csharp
 // Create
 using var opCom = technologistCom.CreateOperation("TSTWaterlineOp", afterId, "");
 
+// Configure XML properties, then apply them
+using var xmlPropCom = opCom.XMLProp();
+xmlPropCom.SetBol("Roughing", true);
+xmlPropCom.SetStr("Strategy", "Equidistant");
+xmlPropCom.SetInt("StepCount", 8);
+xmlPropCom.SetFlt("RoughingStep", 10.0);
+opCom.LoadFromXmlProp(xmlPropCom);
+
 // Set name
 opCom.SetName("Roughing - Waterline");
-
-// Configure XML properties
-using var xmlPropCom = opCom.XMLProp();
-xmlPropCom.Invoke(x =>
-{
-    x.Bol["Roughing"]     = true;
-    x.Str["Strategy"]     = "Equidistant";
-    x.Int["StepCount"]    = 8;
-    x.Flt["RoughingStep"] = 10.0;
-});
 
 // Assign tool
 projectCom.SetOperationTool(opCom.Id(), "11");
@@ -685,8 +1044,7 @@ if (opCom.IsError())
 ## ICamApiTechOperationIterator
 
 **Purpose.** Provides tree-navigation over the technology operation tree.  The tree
-can be traversed depth-first (child → sibling) or breadth-first; parent navigation is
-also available.
+can be traversed depth-first (child → sibling); parent navigation is also available.
 
 ### How to obtain
 
@@ -696,27 +1054,33 @@ using var iteratorCom = technologistCom.GetOperations(TCamApiReorderingMode.rmDe
 
 ### Navigation methods
 
-| Helper method / IDL method | Returns | Description |
+There are no per-method helpers — call them through `Invoke` (`iteratorCom.Invoke(it => it.MoveToChild())`).
+
+| IDL member | Returns | Description |
 |---|---|---|
-| `iterator.MoveToChild()` | `bool` | Descend into the first child; `false` if none |
-| `iterator.MoveToSibling()` | `bool` | Move to the next sibling; `false` if none |
-| `iterator.MoveToParent()` | `bool` | Ascend to the parent; `false` if already at root |
-| `iterator.Current()` | `ICamApiTechOperation*` | Current node |
-| `iterator.Reset()` | `void` | Reset to the root |
+| `MoveToChild()` | `bool` | Descend into the first child; `false` if none |
+| `MoveToSibling()` | `bool` | Move to the next sibling; `false` if none |
+| `MoveToParent()` | `bool` | Ascend to the parent; `false` if already at root |
+| `Current()` | `ICamApiTechOperation*` | Current node |
+| `Reset()` | `void` | Reset to the root of the tree |
+| `OperationsFilter` | `ICamApiTechOperationIteratorFilter` | Read/write filter of the iterator — see [below](#filtering-operations--icamapitechoperationiteratorfilter) |
 
 The helper `AsEnumerable()` on `ComWrapper<ICamApiTechOperationIterator>` returns a flat
-`IEnumerable<ComWrapper<ICamApiTechOperation>>` that performs a full depth-first
-traversal.  `TechnologistHelper.EnumerateOperations()` uses this internally.
+`IEnumerable<ComWrapper<ICamApiTechOperation>>` that resets the iterator and performs a full
+depth-first traversal, **root operation first**. `TechnologistHelper.EnumerateOperations()` uses
+this internally.
+
+> **Each yielded wrapper is disposed by the enumerator when the loop advances.** Do not keep a
+> yielded wrapper (in a list, a field, a LINQ `ToList()`) — keep the operation `Id()` and get the
+> operation again with `technologistCom.GetOperationById(id)`. See
+> [com-lifetime.md](../general/com-lifetime.md) (IteratorCom helpers).
 
 ### Code example — flat enumeration
 
 ```csharp
 using var iteratorCom = technologistCom.GetOperations(TCamApiReorderingMode.rmDesigned);
-foreach (var opCom in iteratorCom.AsEnumerable())
-{
-    using (opCom)
-        Console.WriteLine(opCom.FullName());
-}
+foreach (var opCom in iteratorCom.AsEnumerable())   // opCom is disposed by the enumerator
+    Console.WriteLine(opCom.FullName());
 ```
 
 ### Code example — manual recursive rename
@@ -730,7 +1094,7 @@ void RenameRecursive(ComWrapper<ICamApiTechOperationIterator> it, string prefix,
 {
     n++;
     using var opCom = it.InvokeAndWrap(i => i.Current());
-    opCom.Invoke(op => op.Name = $"{prefix}{n} {op.Name}");
+    opCom.SetName($"{prefix}{n} {opCom.Name()}");
 
     if (it.Invoke(i => i.MoveToChild()))
     {
@@ -742,14 +1106,31 @@ void RenameRecursive(ComWrapper<ICamApiTechOperationIterator> it, string prefix,
 }
 ```
 
+### Filtering operations — ICamApiTechOperationIteratorFilter
+
+Assign an object implementing `ICamApiTechOperationIteratorFilter` to the iterator's
+`OperationsFilter`; its `AllowIterateTo(operation)` decides which operations the iterator visits.
+The helper library ships one filter, `NCProgramOperationsFilter`: it passes only the operations
+included in the NC program, the same way the postprocessing window does — operations excluded
+from the NC program are skipped, groups are always passed through, operations without the
+"include in NC program" property are included.
+
+```csharp
+using var operationsCom = technologistCom.GetOperations(TCamApiReorderingMode.rmReordered);
+operationsCom.Invoke(it => { it.OperationsFilter = new NCProgramOperationsFilter(); });
+projectCom.SaveClData(@"C:\Temp\program.inpcld", operationsCom);
+```
+
+This is what `projectCom.GenerateNCProgram(...)` does before postprocessing.
+
 **Related examples:** [`Technologist/Operation/OperationNet`](../../Technologist/Operation/OperationNet/project/main/ExtensionCreateOperation.cs) — creating operations, parts and setup stages through the technologist.
 
 ---
 
 ## ICamApiTechOperationType / ICamApiTechOperationTypeIterator
 
-**Purpose.** `ICamApiTechOperationType` describes one registered operation type —
-its stable GUID identifier, localized display name, and the path to its XML
+**Purpose.** `ICamApiTechOperationType` describes one operation type available in the
+technologist — its unique identifier, localized display name, and the path to its XML
 declaration file.  `ICamApiTechOperationTypeIterator` iterates them.
 
 ### How to obtain
@@ -758,15 +1139,12 @@ declaration file.  `ICamApiTechOperationTypeIterator` iterates them.
 // Iterator
 using var typeIterCom = technologistCom.OperationTypes();
 
-// Or flat enumeration
+// Or flat enumeration (each typeCom is disposed by the enumerator when the loop advances)
 foreach (var typeCom in technologistCom.EnumerateOperationTypes())
 {
-    using (typeCom)
-    {
-        string id      = typeCom.Id();
-        string caption = typeCom.Caption();
-        string xmlPath = typeCom.DeclarationXmlFilePath();
-    }
+    string id      = typeCom.Id();
+    string caption = typeCom.Caption();
+    string xmlPath = typeCom.DeclarationXmlFilePath();
 }
 ```
 
@@ -774,17 +1152,19 @@ foreach (var typeCom in technologistCom.EnumerateOperationTypes())
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `typeCom.Id()` | `string` | Stable GUID string, use as `operationTypeId` in `CreateOperation` |
+| `typeCom.Id()` | `string` | Unique identifier of the operation type (the IDL calls it a GUID); pass it as `operationTypeId` to `CreateOperation`. `ICamApiUserTechOperationInfo.BaseOperationTypeId` holds the same value |
 | `typeCom.Caption()` | `string` | Localized display name shown in the UI |
-| `typeCom.DeclarationXmlFilePath()` | `string` | Path to the XML file that declares this type's properties |
+| `typeCom.DeclarationXmlFilePath()` | `string` | Path to the XML file with the definition of this operation type |
 
 ### ICamApiTechOperationTypeIterator members (direct access)
 
 | IDL method | Description |
 |---|---|
-| `Next()` | Advance; returns `false` when exhausted |
+| `Next()` | Move to the next operation type; returns `false` when exhausted |
 | `Current()` | Returns `ICamApiTechOperationType*` for the current item |
-| `Reset()` | Rewind to the beginning |
+| `Reset()` | Reset the iterator to the beginning |
+
+The helper `typeIterCom.AsEnumerable()` wraps this iterator (`EnumerateOperationTypes()` uses it).
 
 **Reference example:** [`Technologist/Operation/OperationNet/project/main/ExtensionCreateOperation.cs`](../../Technologist/Operation/OperationNet/project/main/ExtensionCreateOperation.cs)
 
@@ -799,7 +1179,7 @@ may have multiple parts (e.g. for multi-part machining).
 
 ```csharp
 // Create new
-using var partCom = technologistCom.CreatePart(externalId: 100);
+using var newPartCom = technologistCom.CreatePart(externalId: 100);
 
 // Access existing via PartAndStageList
 using var listCom = technologistCom.PartAndStageList();
@@ -811,7 +1191,7 @@ using var partCom = listCom.Part(index: 0);
 | Helper method | R/W | Description |
 |---|---|---|
 | `partCom.PartIndex()` | R | Internal auto-generated index; use for other API calls |
-| `partCom.ExternalID()` | R | User-editable external system identifier |
+| `partCom.ExternalID()` | R | Identifier of the part inside an external system (`int`); the user can edit it |
 | `partCom.SetExternalID(value)` | W | Set the external ID |
 | `partCom.PrototypePartIndex()` | R | Index of the original part if this is a copy; `-1` otherwise |
 | `partCom.IsPartCopy()` | R | Whether this part is a copy of another part |
@@ -838,7 +1218,7 @@ assigned.
 
 ```csharp
 // Create new
-using var stageCom = technologistCom.CreateSetupStage();
+using var newStageCom = technologistCom.CreateSetupStage();
 
 // Access existing
 using var listCom  = technologistCom.PartAndStageList();
@@ -849,9 +1229,9 @@ using var stageCom = listCom.SetupStage(index: 0);
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `stageCom.SetupStageIndex()` | `int` | Internal index; use for other API calls |
-| `stageCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine assigned to this stage |
-| `stageCom.SetToolConnector(toolId, connectorId)` | `void` | Assign a tool to a specific spindle connector |
+| `stageCom.SetupStageIndex()` | `int` | Internal auto-generated index; use for other API calls |
+| `stageCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine instance of this stage |
+| `stageCom.SetToolConnector(toolId, connectorId)` | `void` | Specify the tool connector of the machine in this setup stage for the tool |
 
 **Reference example:** [`Technologist/Operation/OperationNet/project/main/ExtensionCreateSetupStage.cs`](../../Technologist/Operation/OperationNet/project/main/ExtensionCreateSetupStage.cs)
 
@@ -874,11 +1254,14 @@ using var partStageCom = listCom.GetPartStage(partIndex: 0, setupStageIndex: 0);
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `partStageCom.PartIndex()` | `int` | Part index |
-| `partStageCom.SetupStageIndex()` | `int` | Setup stage index |
-| `partStageCom.WorkpieceCoordinateSystem()` | `ComWrapper<ICamApiWorkpieceCoordinateSystem>` | Workpiece coordinate system for this combination |
-| `partStageCom.WorkpieceSetup()` | `ComWrapper<ICamApiWorkpieceSetup>` | Workpiece setup (offset, orientation) |
-| `partStageCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine for this stage |
+| `partStageCom.PartIndex()` | `int` | Part index (as in `listCom.Part(...)`) |
+| `partStageCom.SetupStageIndex()` | `int` | Setup stage index (as in `listCom.SetupStage(...)`) |
+| `partStageCom.WorkpieceCoordinateSystem()` | `ComWrapper<ICamApiWorkpieceCoordinateSystem>` | Workpiece coordinate system of the part stage — see [tools-machine.md](tools-machine.md#icamapiworkpiececoordinatesystem) |
+| `partStageCom.WorkpieceSetup()` | `ComWrapper<ICamApiWorkpieceSetup>` | Workpiece setup (offset, orientation) — see [tools-machine.md](tools-machine.md#icamapiworkpiecesetup) |
+| `partStageCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine instance for this stage |
+
+The part-stage object is also a node of the operation tree: `technologistCom.GetPartStageOperation(partIndex, setupStageIndex)`
+returns it as `ICamApiTechOperation` (null wrapper if the combination does not exist).
 
 ### Code example — configure workpiece position
 
@@ -1012,24 +1395,33 @@ using var userOperationsCom  = applicationCom.UserTechOperationList();
 
 ### ICamApiUserTechOperationList members
 
-| Helper / IDL method | Returns | Description |
+| Helper method | Returns | Description |
 |---|---|---|
-| `userOpListCom.Invoke(l => l.Item[guid])` | `ICamApiUserTechOperationInfo*` | Fetch by GUID string |
-| `userOpListCom.Invoke(l => l.ItemIds)` | `IListString*` | All GUIDs in the list |
-| `userOpListCom.Invoke(l => l.CreateInstance())` | `ICamApiUserTechOperationInfo*` | Create a new empty template |
-| `userOpListCom.AddFromOp(caption, opCom)` | `ComWrapper<ICamApiUserTechOperationInfo>` | Save an existing operation as a template |
-| `userOpListCom.Invoke(l => l.AddFromFile(path, out status))` | `ICamApiUserTechOperationInfo*` | Load a template from a file |
-| `userOpListCom.Invoke(l => l.Remove(guid, out status))` | `void` | Remove by GUID |
+| `userOpListCom.Item(guid)` | `ComWrapper<ICamApiUserTechOperationInfo>` | User operation by its GUID string |
+| `userOpListCom.ItemIds()` | `ComWrapper<IListString>` | GUIDs of all items in the list |
+| `userOpListCom.CreateInstance()` | `ComWrapper<ICamApiUserTechOperationInfo>` | Create a new empty user operation instance |
+| `userOpListCom.AddFromOp(caption, opCom)` | `ComWrapper<ICamApiUserTechOperationInfo>` | Add a user operation made from an existing operation of the technology |
+| `userOpListCom.AddFromFile(fileName)` | `ComWrapper<ICamApiUserTechOperationInfo>` | Add a user operation from a file |
+| `userOpListCom.Remove(guid)` | `void` | Remove a user operation by GUID |
+
+```csharp
+using var idsCom = userOperationsCom.ItemIds();
+foreach (var guid in idsCom.AsEnumerable())
+{
+    using var infoCom = userOperationsCom.Item(guid);
+    Console.WriteLine($"{infoCom.Caption()} (base type {infoCom.BaseOperationTypeId()})");
+}
+```
 
 ### ICamApiUserTechOperationInfo members
 
 | Helper method | R/W | Description |
 |---|---|---|
-| `infoCom.GUID()` | R | Stable GUID of the template |
+| `infoCom.GUID()` | R | Unique identifier of the user operation |
 | `infoCom.Caption()` | R | Display name |
 | `infoCom.SetCaption(value)` | W | Change display name |
-| `infoCom.XMLProp()` | R | XML property bag; `Arr['RefOperations'][0]` references the base operation |
-| `infoCom.SetXMLProp(xmlPropCom)` | W | Replace the XML property bag |
+| `infoCom.XMLProp()` | R | Information about the user operation as an XML property tree; the reference to the base operation's XML props is stored in `Arr['RefOperations'][0]` |
+| `infoCom.SetXMLProp(xmlPropCom)` | W | Replace the XML property tree |
 | `infoCom.BaseOperationTypeId()` | R | Id of the base operation type this template is bound to (same value as `ICamApiTechOperationType.Id`) |
 
 ### Code example — save current operation as a template, then instantiate it
@@ -1053,3 +1445,59 @@ Console.WriteLine("Instantiated: " + newOpCom.Name());
 ```
 
 **Reference example:** [`Technologist/Operation/CreateUserOperationNet/project/main/ExtensionCreateUserOperation.cs`](../../Technologist/Operation/CreateUserOperationNet/project/main/ExtensionCreateUserOperation.cs)
+
+---
+
+## ICAMAPIProjectEtalon — test etalons
+
+**Purpose.** Interfaces for etalons used in tests (IDL library `CAMAPI.EtalonProject`). An etalon
+is a tree of abstract data nodes: objects write themselves into an etalon receiver, the etalon is
+saved to a file, and a later run compares a fresh etalon with it. It is not part of the machining
+workflow.
+
+### How to obtain
+
+- `ICAMAPIGeomLibrary.CreateProjectEtalonFormer()` → `ICAMAPIProjectEtalonFormer` (helper
+  `geomLibCom.CreateProjectEtalonFormer()`; the library is described in
+  [geometry.md](geometry.md#2-icamapigeomlibrary--factory)).
+- `ICAMAPIGeometryModel.SaveToEtalonReceiver(receiver, out status)` (helper
+  `modelCom.SaveToEtalonReceiver(receiverCom)`) writes a geometry model into a receiver.
+
+Apart from these two, there are no helpers — call the members through `Invoke`.
+
+### Members
+
+| Interface | Member | Description |
+|---|---|---|
+| `ICAMAPIProjectEtalonFormer` | `BeginEtalon()` | Start creating a new etalon in memory |
+| | `EndEtalon()` → `ICAMAPIProjectEtalon` | Finish creating the etalon |
+| | `CreateEtalonComparer()` → `ICAMAPIProjectEtalonComparer` | Create a new comparer |
+| | `SetFlag(flagId, flagValue)` | Set any key/value pair (strings) |
+| | `GetFlag(flagId, out flagValue)` → `bool` | Value of the flag and whether it exists |
+| `ICAMAPIProjectEtalon` | `Version` (R) | Version of the etalon file format |
+| | `FileName` (R) | File name the etalon was loaded from |
+| | `LoadFromFile(fileName)` → `bool` | Load the etalon from a file |
+| | `SaveToFile(fileName)` → `bool` | Save the etalon to a file |
+| `ICAMAPIProjectEtalonReceiver` | `BeginEtalonNode(id, nodeType, value)` | Start an etalon node; `value` is a `Variant` |
+| | `EndEtalonNode()` | Close the current node |
+| `ICAMAPIEtalizableObject` | `SaveToEtalonReceiver(receiver, out status)` | Implemented by any object that can save itself to an etalon receiver |
+| `ICAMAPIProjectEtalonComparer` | `IgnoredNodeTypesList` (RW) | Comma-separated list of node types to ignore during the comparison |
+| | `OnAddLogMessage` (RW) | `ICAMAPIEtalonComparerAddLogMessage` receiving the comparison messages |
+| | `CompareEtalons(pe1, pe2)` → `bool` | `true` if the two etalons are the same |
+| | `DefaultLogMessages` (R) | The log messages, when `OnAddLogMessage` is not assigned |
+| `ICAMAPIEtalonComparerAddLogMessage` | `AddLogMessage(msg)` | Implement it to receive the comparison messages |
+
+```csharp
+using var formerCom   = geomLibCom.CreateProjectEtalonFormer();
+using var comparerCom = formerCom.InvokeAndWrap(f => f.CreateEtalonComparer());
+comparerCom.Invoke(c =>
+{
+    c.IgnoredNodeTypesList = "SomeNodeType,OtherNodeType";
+    c.OnAddLogMessage = new EtalonLog();
+});
+
+sealed class EtalonLog : ICAMAPIEtalonComparerAddLogMessage
+{
+    public void AddLogMessage(string msg) => Console.WriteLine(msg);
+}
+```

@@ -2,7 +2,9 @@
 
 This document covers the out-of-process (IPC) Application interfaces used when controlling a ENCY CAM instance from an external process (e.g., a standalone executable, a Prime shell, or another tool).
 
-IPC interfaces mirror the in-process `CAMAPI` interfaces but add `TExecuteContext` parameters to every call that crosses the process boundary.
+IPC interfaces mirror the in-process `CAMAPI` interfaces but add `TExecuteContext` parameters to the calls that cross the process boundary. How to connect, `TExecuteContext`, asynchronous calls and event listeners are covered in [connection.md](connection.md); the shared semantics of the application objects are in [../api/application.md](../api/application.md). This page lists what the IPC side has and how it differs.
+
+The helpers named below are extension methods of `CAMIPC.DotnetHelper` (`ApplicationHelper`, `ExtensionManagerHelper`, `MacroManagerHelper`, ...). They pass a fresh context and throw on `rsError`.
 
 ---
 
@@ -11,63 +13,91 @@ IPC interfaces mirror the in-process `CAMAPI` interfaces but add `TExecuteContex
 1. [ICamIpcApplication — remote application instance](#icamipcapplication)
 2. [ICamIpcListApplication — managing multiple instances](#icamipclistapplication)
 3. [IPC application event handlers](#ipc-application-event-handlers)
-4. [ICamIpcPaths — system path properties](#icamipcpaths)
-5. [IIpcExtensionManager — managing extensions over IPC](#iipcextensionmanager)
-6. [ICamIpcUtilityManager / ICamIpcUtilityInfo](#icamipcutilitymanager--icamipcutilityinfo)
-7. [IIpcLogger — logging from an IPC context](#iipclogger)
-8. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray)
+4. [Themes, notifications, account, license, materials](#themes-notifications-account-license-materials)
+5. [ICamIpcPaths — system path properties](#icamipcpaths)
+6. [IIpcExtensionManager — managing extensions over IPC](#iipcextensionmanager)
+7. [ICamIpcMacroManager — macros over IPC](#icamipcmacromanager)
+8. [ICamIpcUtilityManager / ICamIpcUtilityInfo](#icamipcutilitymanager--icamipcutilityinfo)
+9. [IIpcLogger — logger of the IPC interaction](#iipclogger)
+10. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray)
 
 ---
 
 ## ICamIpcApplication
 
-The remote proxy for a single running ENCY CAM process. All methods that read from or write to the remote application take a `TExecuteContext` so the IPC layer can route the call and track the result.
+The remote proxy for a single running ENCY CAM process. Methods that read from or write to the remote application take a `TExecuteContext` so the IPC layer can route the call and track the result; the members that manage the connection itself take `out TResultStatus`, and properties take neither.
 
-### Connection management properties
+### Properties
 
-| Property | Type | Description |
-|---|---|---|
-| `ProcessId` | `integer` | OS process ID of the ENCY instance |
-| `IsAlive` | `boolean` | Whether the instance is running and responding |
-| `IsBusy` | `boolean` | Whether the instance is currently processing an IPC request |
-| `IsWindowed` | `boolean` | Whether the instance has a visible window |
-| `ExecutablePath` | `string` | Path to the ENCY executable |
-| `MainForm` | `ICamIpcApplicationMainForm*` | Proxy for the main window (available immediately without context) |
-| `MachinesLibrary` | `ICamIpcMachinesLibrary*` | Machine library manager |
-| `MacroManager` | `ICamIpcMacroManager*` | Macro system manager |
-| `Paths` | `ICamIpcPaths*` | System path information |
-| `UserTechOperationList` | `ICamIpcUserTechOperationList*` | User tech operation list |
+| Property | Type | Helper | Description |
+|---|---|---|---|
+| `ProcessId` | `integer` | `ProcessId()` | OS process ID of the ENCY instance. Kept on the client side, so it is returned even when the instance is gone |
+| `IsAlive` | `boolean` | `IsAlive()` | Whether the instance runs and can answer IPC requests. A reference may outlive the instance (closing the project in a windowed instance ends the instance while the prime stays) — check it before working through a stored reference |
+| `IsBusy` | `boolean` | `IsBusy()` | Whether the instance is answering an IPC request; counts the asynchronous work it has taken on and not finished |
+| `IsWindowed` | `boolean` | `IsWindowed()` | Whether the instance is windowed; a console instance does its work unseen by the user |
+| `IsMainFormReady` | `boolean` | `IsMainFormReady()` | Whether reading `MainForm` succeeds right now — see [connection.md](connection.md#waiting-for-the-instance) |
+| `IsAsyncWorkStarted` | `boolean` | `IsAsyncWorkStarted()` | Whether `StartAsyncWork` is in effect — see [connection.md](connection.md#asynchronous-calls-and-iasyncresult) |
+| `ExecutablePath` | `string` | `ExecutablePath()` | Path to the ENCY executable |
+| `LastActionIdleSeconds` | `double` | `LastActionIdleSeconds()` | Seconds since the last user input (mouse/keyboard) in the session that runs the instance |
+| `MainForm` | `ICamIpcApplicationMainForm*` | `MainForm()` | Main window ([ui.md](ui.md)). Not available before `IsMainFormReady` is true, never for a console instance |
+| `MachinesLibrary` | `ICamIpcMachinesLibrary*` | `MachinesLibrary()` | Machine library manager ([tools-machine.md](tools-machine.md)) |
+| `MacroManager` | `ICamIpcMacroManager*` | `MacroManager()` | Macro system manager ([below](#icamipcmacromanager)) |
+| `Paths` | `ICamIpcPaths*` | `Paths()` | System path information ([below](#icamipcpaths)) |
+| `UserTechOperationList` | `ICamIpcUserTechOperationList*` | `UserTechOperationList()` | User operations available in the current technologist ([project.md](project.md)) |
+| `ComponentsFramework` | `ICamIpcComponentsFramework*` | — | Component libraries and tool assemblies; mirrors `ICamApiApplication.ComponentsFramework` |
 
 ### Connection lifecycle methods
 
-| Method | Description |
-|---|---|
-| `WaitForStarted(timeout, out ResultStatus)` | Blocks until the ENCY instance is ready or the timeout (ms) elapses |
-| `Close(asyncMode, out ResultStatus) → IListString*` | Sends a close request; returns any error strings |
-| `StartAsyncWork(out ResultStatus)` | Starts the local IPC server to receive async callbacks from ENCY |
-| `StopAsyncWork(out ResultStatus)` | Stops the local IPC server |
-| `GetPort(out ResultStatus) → integer` | Returns the TCP/named-pipe port the IPC server listens on |
-| `RegisterWorkingThread(threadHandle, out ResultStatus)` | Registers a thread to process async IPC commands |
-| `UnregisterWorkingThread(threadHandle, out ResultStatus)` | Unregisters a working thread |
+| Method | Helper | Description |
+|---|---|---|
+| `WaitForLoadingStarted(timeout, out ResultStatus)` | `WaitForLoadingStarted(timeout)` | Blocks until the instance has passed the license check and started loading; `RegisterHandler` works from then on. `0` checks without waiting |
+| `WaitForStarted(timeout, out ResultStatus)` | `WaitForStarted(timeout)` | Blocks until the ENCY instance is ready or the timeout (ms) elapses |
+| `Close(asyncMode, out ResultStatus) → IListString*` | `Close(asyncMode)` | Sends a close request; returns any error strings |
+| `StartAsyncWork(out ResultStatus)` | `StartAsyncWork()` | Starts the local IPC server to receive the answers of asynchronous commands |
+| `StopAsyncWork(out ResultStatus)` | `StopAsyncWork()` | Stops the local IPC server |
+| `WaitForAsyncWork(timeout, out ResultStatus)` | `WaitForAsyncWork(timeoutMs)` | Waits for the asynchronous command this thread sent last and reports how it ended; requires `StartAsyncWork` |
+| `GetPort(out ResultStatus) → integer` | `GetPort()` | Returns the listening port of the IPC server |
+| `RegisterWorkingThread(threadHandle, out ResultStatus)` | `RegisterWorkingThread(threadHandle)` | Registers a thread to process async IPC commands (`0` = main) |
+| `UnregisterWorkingThread(threadHandle, out ResultStatus)` | `UnregisterWorkingThread(threadHandle)` | Unregisters a working thread |
+| `GetMainFormTimeOut(timeout) → ICamIpcApplicationMainForm*` | `GetMainFormTimeOut(timeout)` | Returns the main form proxy, waiting up to `timeout` ms |
 
 ### Remote application methods (require TExecuteContext)
 
-| Method | Description |
-|---|---|
-| `GetLogFilePath(ctx) → string` | Path to the ENCY log file |
-| `GetActiveProject(ctx) → ICamIpcProject*` | Returns the active project proxy |
-| `GetExtensionManager(ctx) → IIpcExtensionManager*` | Returns the extension manager proxy |
-| `GetUtilityManager(ctx) → ICamIpcUtilityManager*` | Returns the utility manager proxy |
-| `GetMachiningToolsManager(ctx) → ICamIpcMachiningToolsManager*` | Returns the tools manager proxy |
-| `GetPLMManager(ctx) → IIpcPLMManager*` | Returns the PLM manager proxy |
-| `GetMainFormTimeOut(timeout) → ICamIpcApplicationMainForm*` | Returns the main form proxy, waiting up to `timeout` ms |
-| `OpenProject(fileName, addToReOpen, ctx)` | Opens a project file |
-| `SaveCurrentProject(fileName, ctx)` | Saves the current project |
-| `ExportCurrentProject(targetFileName, overwrite, ctx)` | Exports the project with all snapshots |
-| `GetMainWorkMode(ctx) → TMainWorkMode` | Returns the current work mode |
-| `SetMainWorkMode(workMode, ctx)` | Sets the work mode |
-| `SetActiveProjectMachine(machineInfo, ctx)` | Assigns a machine to the current project |
-| `OpenProjectFromPLM(plmItemId, connectionId, ctx)` | Opens a PLM project |
+| Method | Helper | Description |
+|---|---|---|
+| `GetLogFilePath(ctx) → string` | `GetLogFilePath()` | Path to the ENCY log file |
+| `GetActiveProject(ctx) → ICamIpcProject*` | `Project()` | Returns the active project proxy; null when there is none (the helper throws `InvalidOperationException` then) |
+| `GetExtensionManager(ctx) → IIpcExtensionManager*` | `ExtensionManager()` | Returns the extension manager proxy ([below](#iipcextensionmanager)) |
+| `GetUtilityManager(ctx) → ICamIpcUtilityManager*` | `UtilityManager()` | Returns the utility manager proxy ([below](#icamipcutilitymanager--icamipcutilityinfo)) |
+| `GetMachiningToolsManager(ctx) → ICamIpcMachiningToolsManager*` | `MachiningToolsManager()` | Returns the tools manager proxy ([tools-machine.md](tools-machine.md)) |
+| `GetPLMManager(ctx) → IIpcPLMManager*` | `PLMManager()` | Returns the PLM manager proxy ([extra.md](extra.md#camipcextensionplm--plm-connection-management)) |
+| `GetMachineKitManager(ctx) → ICamIpcMachineKitManager*` | `GetMachineKitManager()` | Standalone `.mKit` file sessions ([machine-kit.md](machine-kit.md)) |
+| `OpenProject(fileName, addToReOpen, ctx)` | `OpenProject(fileName, addToReOpen)` | Closes the current project without saving and opens the file. `addToReOpen` decides whether the file goes to the recent-projects list, in any session (also `/JOB_MODE` and console runs) |
+| `SaveCurrentProject(fileName, ctx)` | `SaveCurrentProject(fileName)` | Saves the current project; an empty `fileName` rewrites the current file, otherwise a copy is saved |
+| `ExportCurrentProject(targetFileName, overwrite, ctx)` | `ExportCurrentProject(targetFileName, overwrite)` | Exports the project with all snapshots |
+| `CreateNewProject(ctx)` | `CreateNewProject()` | Replaces the current project with a new empty one; unsaved changes are lost without asking. Works for a console instance too, unlike `ICamIpcApplicationMainForm.CreateNewProject` |
+| `CreateNewProjectInToolsMode(advancedTools, ctx)` | — | Closes the current project and creates a new one in the advanced (tool assemblies) or classic tools mode; `rsError` when the advanced mode is asked and the machine of the new project has no kit |
+| `GetMainWorkMode(ctx) → TMainWorkMode` | `GetMainWorkMode()` | Returns the current work mode. While the tab of a `main_tab` extension is active, it is the mode of the last built-in tab |
+| `SetMainWorkMode(workMode, ctx)` | `SetMainWorkMode(workMode)` | Sets the work mode. While the tab of a `main_tab` extension is active, it makes the built-in tab of the mode active |
+| `SetActiveProjectMachine(machineInfo, ctx)` | `SetActiveProjectMachine(machineInfo)` | Assigns a machine to the current project |
+| `OpenProjectFromPLM(plmItemId, connectionId, ctx)` | `OpenProjectFromPLM(plmItemId, connectionId)` | Opens a PLM project |
+| `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId, operationId, ctx) → IListString*` | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "") → IReadOnlyList<string>` | Imports tools from a PLM system into the active project in one session; a tool from an origin already in the project replaces that tool. Empty `connectionId` = the only connection of the extension type (several are an error). `operationId` sets the tool of that operation — a single item only. Returns the ids of the imported tools |
+| `ImportToolsFromFile(fileNames, operationId, ctx) → IListString*` | `ImportToolsFromFile(fileNames, operationID = "") → IReadOnlyList<string>` | Imports tools from `.sc12tool` exchange files, same rules |
+| `AskCamAgent(message, interruptOnError, timeoutMs, ctx) → string` | — | Sends a free-text instruction to the paired CAM Agent and blocks until it finishes; see [../api/application.md](../api/application.md#askcamagent). `timeoutMs` (`0` = server default, 10 min) is independent of `ExecuteSettings.Timeout` |
+| `GetScadUi(ctx) → IScadIpcUi*` | — | SCAD UI services. Each call resolves the active project; drawing ids must be reacquired after a reload |
+| `GetNewProjectUnits(ctx) → TSTSystemUnits` | `GetNewProjectUnits()` | System of units new projects are created in |
+| `SetNewProjectUnits(units, ctx)` | `SetNewProjectUnits(units)` | Chooses the units of new projects the way the settings do and saves the choice. The open project switches along only while it is new and unchanged. `rsError`, and nothing changes, when the open project is saved or changed and its units differ — ENCY does not convert an open project; `rsError` also when the settings file could not be written (the units are switched for this run) |
+| `GetIsFirstRun(ctx) → boolean` | `IsFirstRun()` | First start in this user profile. Of several instances started together only the first gets true; false under `/JOB_MODE` and in a console instance |
+| `GetPreviousVersion(ctx) → string` | `PreviousVersion()` | Version of the previous start in this profile, in the form of `GetVersion`; empty when unknown. A different value does not mean an update — compare it with `GetVersion` |
+| `GetVersion(ctx) → string` | `Version()` | Full version of the installation, such as `3.4.1-dev.47` |
+| `GetTheme`, `GetThemes`, `SetTheme`, `GetNotificationManager`, `GetUserAccount`, `GetLicenseInfo`, `GetMaterialRegistry` | see [below](#themes-notifications-account-license-materials) | |
+
+### Differences from ICamApiApplication
+
+- Properties of `ICamApiApplication` that return objects or values from ENCY become `Get…(ctx)` methods: `LogFilePath` → `GetLogFilePath`, `PLMManager` → `GetPLMManager`, `UtilityManager` → `GetUtilityManager`, `MachiningToolsManager` → `GetMachiningToolsManager`, `MainWorkMode` → `GetMainWorkMode` / `SetMainWorkMode`, `Theme` → `GetTheme`, `UserAccount` → `GetUserAccount`, `MaterialRegistry` → `GetMaterialRegistry`, `LicenseInfo` → `GetLicenseInfo`, `IsFirstRun` / `PreviousVersion` / `Version` → `GetIsFirstRun` / `GetPreviousVersion` / `GetVersion`.
+- IPC only: the connection members (`ProcessId`, `IsAlive`, `IsBusy`, `IsWindowed`, `IsMainFormReady`, `WaitForLoadingStarted`, `WaitForStarted`, `Close`, `GetMainFormTimeOut`) and the asynchronous-work members (`StartAsyncWork`, `StopAsyncWork`, `WaitForAsyncWork`, `IsAsyncWorkStarted`, `GetPort`, `RegisterWorkingThread`, `UnregisterWorkingThread`).
+- Not over IPC: `LanguageCode`, `LanguageName`, `AttributesManager`, `Constants`, `SmartHintManager`, `Started` (use `WaitForStarted` / `IsAlive`) and `GetPrime` (primes come from `IIpcHelper`, see [connection.md](connection.md#primes)). `HotkeyManager` is reached through the main form: `ICamIpcApplicationMainForm.GetHotkeyManager` ([ui.md](ui.md#plugin-hotkeys--icamipchotkeymanager)).
+- `RegisterHandler` takes a listener instead of the list of event interfaces (below).
 
 ### Event handling over IPC
 
@@ -80,32 +110,33 @@ RegisterHandler(handlerIdent, handler, listener, ctx)
 UnregisterHandler(handlerIdent, ctx)
 ```
 
-A listener encapsulates the transport channel that delivers events from ENCY back to the external process. Typically you use `GetDefaultListener()` for the default channel and `CreateListener(ctx)` when you need an isolated channel per module.
+Helpers: `appCom.CreateListener()`, `appCom.GetDefaultListener()`, `appCom.RegisterHandler(handlerIdent, handler, listener)`, `appCom.UnregisterHandler(handlerIdent)`.
+
+A listener encapsulates the transport channel that delivers events from ENCY back to the external process. Typically you use `GetDefaultListener()` for the default channel and `CreateListener(ctx)` when you need an isolated channel per module. The full pattern, `GetTimeOut` and the rules for synchronous handlers are in [connection.md](connection.md#icamipceventlistener--subscribing-to-ency-events).
+
+`RegisterHandler` of the application also takes `ICamIpcHandlerApplicationMainFormIsVisibleChanged` ([ui.md](ui.md#event-registration)): it comes for the whole life of the application, even to a handler registered before the main window exists.
 
 ### Usage pattern
 
 ```csharp
-// Obtain an ICamIpcApplication proxy (from ICamIpcSingletons or Prime):
-var ctx = new TExecuteContext();
-app.WaitForStarted(10_000, out var status);
-if (status.Code == TResultStatusCode.rsError)
-    throw new Exception(status.Description);
+// appCom: ComWrapper<ICamIpcApplication>, see connection.md
+appCom.WaitForStarted(10_000);                         // throws on rsError
 
 // Open a project:
-app.OpenProject(@"C:\projects\part.encam", addToReOpen: false, ref ctx);
+appCom.OpenProject(@"C:\projects\part.stcp", addToReOpen: false);
 
 // Read the work mode:
-var mode = app.GetMainWorkMode(ref ctx);
+var mode = appCom.GetMainWorkMode();
 
-// Get active project:
-var project = app.GetActiveProject(ref ctx);
+// Get active project (throws when there is none):
+using var projectCom = appCom.Project();
 ```
 
 ---
 
 ## ICamIpcListApplication
 
-A collection of `ICamIpcApplication` instances. Returned by the singletons or Prime to enumerate all running ENCY processes.
+A collection of `ICamIpcApplication` instances, returned by `IIpcHelper.GetRunningCamAppList` to enumerate the running ENCY processes (see [connection.md](connection.md#step-2-enumerate-running-instances)).
 
 ```
 Count: integer
@@ -117,16 +148,18 @@ RemoveAt(index)
 Clear()
 ```
 
+Helpers (`ApplicationListHelper`): `Count()`, `GetApplication(index)`, `GetByProcessId(processId)`, `EnumerateList()` (each yielded wrapper is disposed when the iterator advances).
+
 ---
 
 ## IPC Application Event Handlers
 
-These are the IPC equivalents of the in-process application event handlers. They are registered via `ICamIpcApplication.RegisterHandler`.
+These are the IPC equivalents of the in-process application event handlers. They are registered via `ICamIpcApplication.RegisterHandler`; the handler object also implements `ICamIpcEventHandler` ([connection.md](connection.md#icamipceventlistener--subscribing-to-ency-events)).
 
 | Interface | Method | Fires when |
 |---|---|---|
 | `ICamIpcHandlerApplicationAfterLoad` | `ApplicationAfterLoad(handlerIdent, application)` | ENCY has finished loading |
-| `ICamIpcHandlerApplicationBeforeClose` | `ApplicationBeforeClose(handlerIdent, application)` | ENCY is about to close |
+| `ICamIpcHandlerApplicationBeforeClose` | `ApplicationBeforeClose(handlerIdent, application)` | ENCY is about to close — see [below](#applicationbeforeclose) |
 | `ICamIpcHandlerApplicationAfterClose` | `ApplicationAfterClose(handlerIdent)` | ENCY has closed |
 | `ICamIpcHandlerApplicationNewProject` | `ApplicationNewProject(handlerIdent)` | A new empty project is being created |
 | `ICamIpcHandlerApplicationActiveProjectChanged` | `ApplicationActiveProjectChanged(handlerIdent, newProject)` | The project of this application instance is replaced: opened, created or closed — see [below](#applicationactiveprojectchanged) |
@@ -136,6 +169,19 @@ These are the IPC equivalents of the in-process application event handlers. They
 | `ICamIpcHandlerApplicationAfterSaveProject` | `ApplicationAfterSaveProject(handlerIdent, project)` | Any project has been saved |
 | `ICamIpcHandlerApplicationUpdateStartProgress` | `ApplicationUpdateStartProgress(handlerIdent, caption, percent)` | Startup progress updated |
 | `ICamIpcHandlerApplicationUpdateProcessState` | `ApplicationUpdateProcessState(handlerIdent, caption, percent)` | Running process progress updated |
+| `ICamIpcHandlerApplicationMainWorkModeChanged` | `ApplicationMainWorkModeChanged(handlerIdent, mode)` | The work mode (`TMainWorkMode`) has changed |
+| `ICamIpcHandlerApplicationThemeChanged` | `ApplicationThemeChanged(handlerIdent, themeIndex)` | The theme has changed: in the settings, by `SetTheme`, or by another instance of the same prime. The windows are already repainted and `GetTheme` gives the new palette |
+| `ICamIpcHandlerApplicationNotificationAdded` | `ApplicationNotificationAdded(handlerIdent, key)` | A notification came to the list under the bell; a repeated one comes again with its new key. By then the user may have cleared it — use `TryGetByKey` ([below](#themes-notifications-account-license-materials)) |
+
+### ApplicationBeforeClose
+
+The active project and the main scene are alive while ENCY waits for the handler. ENCY waits only
+when `ICamIpcEventHandler.GetTimeOut` returns `0` or more — up to that many milliseconds, `0`
+without a limit. With a negative value (`-1`, the default) it does not wait and goes on closing,
+freeing them. A handler that is not done in time does not hold up the closing: ENCY goes on
+without its answer and does not send the event again. While ENCY waits, its main thread is busy,
+so a call of the handler that ENCY runs on its main thread waits until the handler returns or the
+time is over.
 
 ### ApplicationActiveProjectChanged
 
@@ -162,9 +208,32 @@ handler returned a value ≥ 0 from `ICamIpcEventHandler.GetTimeOut`
 
 ---
 
+## Themes, notifications, account, license, materials
+
+IPC views of the CAMAPI objects of the same name (`ICamApiTheme`, `ICamApiNotificationManager`, `ICamApiUserAccount`, `ICamApiLicenseInfo`, `ICamApiMaterialRegistry`); see the CAMAPI pages on [themes](../api/application.md#themes), [notifications](../api/application.md#icamapinotificationmanager) and [account and license](../api/application.md#icamapiuseraccount--icamapilicenseinfo) for what they mean. Every read is a method with `TExecuteContext` instead of a property, and every object has `GetInstanceId()` except `ICamIpcTheme`.
+
+| `ICamIpcApplication` method | Helper | Returns / does |
+|---|---|---|
+| `GetTheme(ctx) → ICamIpcTheme*` | `Theme()` | Snapshot of the active theme: `GetName`, `GetKind` (`TCamApiThemeKind`), `GetIsDark`, `GetColor(colorKind)` (`TCamApiColorKind` → BGR `TColor` integer), `GetIndex`. `GetName` gives `"Unknown"` for a theme this SDK does not map |
+| `GetThemes(ctx) → ICamIpcThemeList*` | `GetThemes()` | Themes the user can choose, in index order: `GetCount`, `GetItem(index)` → `ICamIpcThemeInfo` (`GetIndex`, `GetName`, `GetCaption`, `GetIsDark`). Helper: `EnumerateThemes()` |
+| `SetTheme(themeIndex, ctx)` | `SetTheme(themeIndex)` | Switches the theme the way the settings do and keeps it for the next start; the prime, the start page and the other instances repaint too. `ICamIpcHandlerApplicationThemeChanged` comes after the windows of this instance are repainted. The active theme is left as it is, without the event. `rsError`, and nothing changes, when there is no theme with this index or the application has no main window |
+| `GetNotificationManager(ctx) → ICamIpcNotificationManager*` | `GetNotificationManager()` | `GetList(ctx)` (a new snapshot each call; `GetCount`, `GetItem(index)`), `GetByKey(key, ctx)`, `Add(eventType, header, body, centered, ctx) → key`. Helpers: `GetList()`, `GetByKey(key)`, `TryGetByKey(key, out status)`, `Add(eventType, header, body, centered = false)`, `EnumerateNotifications()` on the list |
+| `GetUserAccount(ctx) → ICamIpcUserAccount*` | `UserAccount()` | `GetLogin`, `GetServerUrl`, `GetAccessToken(renew, ctx)`. Helpers: `Login()`, `ServerUrl()`, `GetAccessToken(renew = false)`, `TryGetAccessToken(renew, out status)`, `DisplayName()` |
+| `GetLicenseInfo(ctx) → ICamIpcLicenseInfo*` | `LicenseInfo()` | `GetEdition`, `GetIsTrial`, `GetExpirationDate` (`"YYYY-MM-DD"`, empty for a perpetual license), `GetDaysLeft` (`-1` without a time limit, or while the term of an account license has not come from the server yet). Helpers: `Edition()`, `IsTrial()`, `ExpirationDate()`, `DaysLeft()` |
+| `GetMaterialRegistry(ctx) → ICamIpcMaterialRegistry*` | `MaterialRegistry()` | Rendering materials: `GetCount`, `GetItem(index)`, `Find(assetId)` → `ICamIpcMaterialAsset` (`GetAssetID`, `GetCaption`). Helpers: `Count()`, `GetItem(index)`, `Find(assetId)`, `AssetID()`, `Caption()` |
+
+IPC-specific notes from the IDL:
+
+- `ICamIpcNotification` (`GetKey`, `GetEventType`, `GetHeader`, `GetBody`, `GetHeaderText`, `GetBodyText`, `GetCount`, `GetCentered`) — every notification, a repeated one too, gets a key greater than the keys before it. `GetByKey` gives `rsError` and nil when the key is unknown, the user has cleared the notification, or it came again with a new key.
+- `ICamIpcNotificationManager.Add` mirrors `ICamApiNotificationManager.Add`: `rsError`, and nothing is shown, when `eventType` is outside `TLogEventType` or both the header and the body are empty; `rsError` also when the application does not keep notifications (the log gets it, the list does not). `leDebug` and `leVerbose` are shown as debug notifications.
+- `ICamIpcUserAccount.GetAccessToken` waits for the server up to 15 seconds, so `ExecuteSettings.Timeout` has to be longer than that. It cannot be sent asynchronously: with `Timeout = -1` it answers `rsError` at once. A token received less than 10 seconds ago is given again without asking the server. `GetLogin` is empty when the instance is not signed in to an account.
+- `ICamIpcMaterialRegistry.Find` returns null for a material that is not installed — check an id before assigning it, because assigning an id that is not installed still succeeds and the object is drawn with default shading.
+
+---
+
 ## ICamIpcPaths
 
-Exposed directly on `ICamIpcApplication.Paths`. Contains the same path properties as the in-process `ICamApiPaths`, plus a unique instance identifier.
+Exposed directly on `ICamIpcApplication.Paths` (helper `appCom.Paths()`). Contains the same path properties as the in-process `ICamApiPaths`, plus a unique instance identifier. The members take no `TExecuteContext`; `PathsHelper` has a method of the same name for each (`MainProgramFolder()`, `TryReducePath(fullPath)`, ...).
 
 ### Methods and properties
 
@@ -189,7 +258,9 @@ Exposed directly on `ICamIpcApplication.Paths`. Contains the same path propertie
 
 ## IIpcExtensionManager
 
-The IPC proxy for the ENCY extension manager. All methods take a `TExecuteContext`.
+The IPC proxy for the ENCY extension manager (`IExtensionManager` in CAMAPI, see [../api/entry-points.md](../api/entry-points.md)). All methods take a `TExecuteContext` except `GetInstanceId`, `GetLibrariesInfo` and `GetPendingDeletionLibraries`.
+
+**Helpers.** `ExtensionManagerHelper` wraps every method under the same name, without the context, throwing on `rsError` — except `GetPendingDeletionLibraries` (use `EnumeratePendingDeletionLibraries()`) and `GetSingletonExtension`, which is on `ApplicationHelper`: `appCom.GetSingletonExtension(extensionTypeId)` and `appCom.GetSingletonExtension<T>(extensionTypeId)` (narrowed with `AsInstanceOf`, throws when the extension does not expose `T`). Enumerators: `EnumerateTypeGroups()`, `EnumerateExtensionTypeInfos(group)`, `EnumerateLibraries()`, `EnumeratePendingDeletionLibraries()`, `EnumerateTypeInfosFromLibrary(libraryPath)` — each yielded wrapper is disposed when the iterator advances.
 
 ### Library and storage management
 
@@ -197,10 +268,11 @@ The IPC proxy for the ENCY extension manager. All methods take a `TExecuteContex
 |---|---|
 | `RegisterLibrary(storageType, descFilePath, ctx) → IIpcExtensionLibraryInfo*` | Registers an extension library from a JSON description file |
 | `UnRegisterLibrary(libraryPath, ctx)` | Removes a library registration |
-| `RegisterLibraryFromFolder(storageType, folderPath, out needReload, ctx) → IIpcExtensionLibraryInfo*` | Finds the `settings.json` in `folderPath`, **copies the library into ENCY's own folder**, then registers it. `needReload` reports that a restart is required to pick it up |
+| `RegisterLibraryFromFolder(storageType, folderPath, out needReload, ctx) → IIpcExtensionLibraryInfo*` | Finds the `settings.json` in `folderPath`, **copies the library into ENCY's own folder**, then registers it. `needReload` reports that a restart is required to pick it up. The settings file may name the target folder in the optional `install_folder` field (with `%NAME%` variables of the current user); the rules are those of `IExtensionManager.RegisterLibraryFromFolder` ([CAMAPI](../api/entry-points.md#registerlibraryfromfolder)) |
 | `GetPendingDeletionLibraries() → IIpcListExtensionLibraryInfo*` | Libraries whose unregistration could not complete because the DLL was locked (a `_del_` cleanup artifact is still on disk). Stale entries are dropped automatically, so a non-empty result means a real leftover. **No `ctx` parameter** |
 | `ReloadStorage(storageType, ctx)` | Re-reads a storage layer |
-| `GetLibrariesInfo() → IIpcListExtensionLibraryInfo*` | Lists all registered libraries |
+| `GetLibraryStorages(libraryPath, ctx) → IListInteger*` | Storage layers where the library has non-inherited values |
+| `GetLibrariesInfo() → IIpcListExtensionLibraryInfo*` | Lists all registered libraries. **No `ctx` parameter** |
 | `GetLibraryInfo(extensionTypeId, ctx) → IIpcExtensionLibraryInfo*` | Gets library info by extension type ID |
 | `FreeLibrary(libraryPath, ctx)` | Unloads all extensions from a library |
 
@@ -211,8 +283,10 @@ The IPC proxy for the ENCY extension manager. All methods take a `TExecuteContex
 | `GetLibraryDisabled(storageType, libraryPath, ctx) → boolean` | Whether the library is disabled for a storage layer |
 | `GetExtensionDisabled(storageType, extensionIdent, ctx) → boolean` | Whether a specific extension is disabled |
 | `SetLibraryDisabled(storageType, libraryPath, disabled, ctx)` | Enables or disables a library for a storage layer |
-| `SetExtensionDisabled(storageType, extensionIdent, disabled, ctx)` | Enables or disables an extension |
-| `GetFieldInherited(storageType, entityIdent, field, ctx) → boolean` | Checks if a field value is inherited |
+| `SetExtensionDisabled(storageType, extensionTypeId, disabled, ctx)` | Enables or disables an extension |
+| `AddExtension(storageType, libraryPath, extensionTypeId, ctx)` | Adds the extension to a storage layer, so its enabled state can be changed there |
+| `RemoveExtension(storageType, libraryPath, extensionTypeId, ctx)` | Removes the extension from a storage layer |
+| `GetFieldInherited(storageType, entityIdent, field, ctx) → boolean` | Checks if a field value (`TStorageField`: `sfAll`, `sfLibraryDisabled`, `sfExtensionDisabled`, `sfExtensionPriority`) is inherited |
 | `SetFieldInherited(storageType, entityIdent, field, ctx)` | Resets a field to use the inherited value |
 | `GetLibraryLoaded(libraryPath, ctx) → boolean` | Whether a library is currently loaded |
 
@@ -221,14 +295,22 @@ The IPC proxy for the ENCY extension manager. All methods take a `TExecuteContex
 | Method | Description |
 |---|---|
 | `GetExtensionTypeGroups(ctx) → IListString*` | Lists all available extension type group names |
+| `GetExtensionTypeGroup(extensionTypeGroupId, ctx) → IIpcExtensionTypeGroup*` | One group: `GetId`, `GetCaption`, `GetIsSystem`, `GetDescription`, `GetTypeInfoIID` (IID of the IPC mirror of the group's description, empty when it has no fields of its own), `GetExtensionIID` (CAMAPI interface the extensions of the group implement) |
 | `GetExtensionTypeInfo(extensionTypeId, ctx) → IIpcExtensionTypeInfo*` | Gets type metadata for one extension |
 | `GetExtensionTypeInfos(extensionTypeGroup, ctx) → IIpcListExtensionTypeInfo*` | Lists all extension types in a group |
 | `GetExtensionTypeInfosFromLibrary(libraryPath, ctx) → IIpcListExtensionTypeInfo*` | Lists all extensions declared in a library DLL |
 | `CreateExtension(extensionTypeId, ctx) → IIpcExtension*` | Creates (loads) a new extension instance |
 | `CreateExtensions(extensionTypeIds, ctx) → IIpcListExtension*` | Creates multiple extensions (semicolon-separated IDs) |
-| `GetExtension(extensionInstanceId, ctx) → IIpcExtension*` | Returns an existing extension instance by ID |
+| `GetExtension(extensionInstanceId, ctx) → IIpcExtension*` | Returns an existing extension instance by its instance ID (`hyper`, `long` in .NET — `IIpcExtensionInstanceInfo.GetId`) |
 | `GetSingletonExtension(extensionTypeId, ctx) → IIpcExtension*` | Returns the single shared instance of a singleton extension by its type id; narrow to a concrete interface with `AsInstanceOf` on the client |
-| `FreeExtension(extensionInstanceId, ctx)` | Unloads an extension instance |
+| `FreeExtension(extensionInstanceId, ctx)` | Unloads an extension instance (instance ID is `hyper`) |
+
+The objects these return, with `GetInstanceId()` on each:
+
+- `IIpcExtensionLibraryInfo` — `GetName`, `GetDescription`, `GetModulePath`, `GetLoadEvents` → `IListString*`, `GetUnloadMode` → `TExtensionUnloadMode`, read-only `Version`, `Id`, `Author`, `IconPath`, `Tags`, `GetAvailableVersions` ([below](#store-versions)). Helper `ExtensionLibraryInfoHelper`: `GetName()`, `GetDescription()`, `GetModulePath()`, `GetVersion()`, `GetId()`, `GetAuthor()`, `GetIconPath()`, `GetTags()`, `GetAvailableVersions()`.
+- `IIpcExtensionTypeInfo` — `GetId`/`SetId`, `GetName`/`SetName`, `GetGroup`/`SetGroup`, `GetVersion`/`SetVersion`, `GetMinApiVersion`/`SetMinApiVersion`, `GetMaxApiVersion`/`SetMaxApiVersion`, `Update(source)`, `EmptyValues()`, `Copy(source)`. The fields of a group are on a mirror the description is cast to: `ICamIpcExtensionTypeInfoUtility`, `ICamIpcExtensionTypeInfoUtilityRunner`, `ICamIpcExtensionTypeInfoGeomCLDataConverter`, `ICamIpcExtensionTypeInfoModelFormerItems`, `ICamIpcExtensionTypeInfoMainTab`. Helper `ExtensionTypeInfoHelper`: the getters/setters above plus `AsUtility()`, `AsUtilityRunner()`, `AsGeomCLDataConverter()`, `AsModelFormerItems()`, `AsMainTab()` — a null wrapper when the description is of another group.
+- `IIpcExtension` — `GetInfo` → `IIpcExtensionInfo` (`GetTypeInfo`, `GetInstanceInfo` → `IIpcExtensionInstanceInfo.GetId`), `SetInfo`.
+- Lists `IIpcListExtensionTypeInfo`, `IIpcListExtension`, `IIpcListExtensionLibraryInfo`, `IIpcListExtensionTypeGroup` — `Count()`, `Get(index)`, `Add`, `Remove`, `RemoveAt`, no context.
 
 ### Extension settings
 
@@ -296,7 +378,7 @@ order — the highest-priority tier carrying a value wins.
 | Value | Priority | Scope | Writable |
 |---|---|---|---|
 | `stSystem` | Lowest | Machine-wide, shipped with the installation | No |
-| `stDealer` | 2 | Machine-wide, provisioned by the distributor | No |
+| `stDealer` | 2 | Current user (per the IDL), provisioned by the distributor | No |
 | `stAllUsers` | 3 | Machine-wide | Yes |
 | `stCurrentUser` | 4 | Current user | Yes |
 | `stDebugMode` | 5 | Current user, only while a debug session provides the folder | Yes |
@@ -311,11 +393,73 @@ order — the highest-priority tier carrying a value wins.
 
 Helper (`ExtensionManagerHelper`): `emCom.GetApiVersion()`, `emCom.GetApiDependencies()`. These feed the macro builder's `.NET` language settings (see `ICamIpcMacroManager` below) — without them the generated macro project cannot resolve CAMAPI types.
 
+### Library settings files
+
+`CreateLibrarySettings(ctx)` → `ICamIpcExtensionLibrarySettings` is the content of the `*.settings.json` of an extension library, to fill and write without hand-editing JSON (CAMAPI: [settings files of a library](../api/entry-points.md#settings-files-of-a-library)):
+
+| Member | Description |
+|---|---|
+| `GetName` / `SetName`, `GetDescription` / `SetDescription` | Mandatory name and description of the library |
+| `GetModulePath` / `SetModulePath` | Mandatory path to the module; `${extensionJsonFolder}` stands for the folder of the settings file |
+| `GetUnloadMode` / `SetUnloadMode` | When ENCY unloads the library (`TExtensionUnloadMode`) |
+| `GetExtensions` → `IIpcListExtensionTypeInfo*` | Copy of the list; its items are the descriptions of the library — change an item to change the extension |
+| `AddExtension(extensionTypeInfo)` | Adds a copy of a description (made by `CreateExtensionTypeInfo`, read from a file or taken from the extensions of ENCY). Fails when the library already has an extension with the same Id, or when the description's Group is not the group it was created for |
+| `RemoveExtension(extensionTypeId)` | Removes a description by Id; fails when there is none |
+| `LoadFromFile(filePath)` | Replaces the content with the file; fails when the file cannot be read, has an extension of an unknown group or two extensions with the same Id |
+| `SaveToFile(filePath)` | Writes the file; fails when a mandatory field is empty, or an extension has an empty Id or the Id of another one |
+
+`CreateExtensionTypeInfo(extensionTypeGroupId, ctx)` → an empty `IIpcExtensionTypeInfo` of the group; cast it to the group's mirror (`GetTypeInfoIID`, or the `As…()` helpers) to set the group's fields. Both objects live until the project is closed: fill and save the file without changing the project in between. Helper `ExtensionLibrarySettingsHelper` has a method of the same name for each member.
+
+### Store versions
+
+The extension store keeps a list of the versions of a library with the extension manager (CAMAPI: [versions in the extension store](../api/entry-points.md#versions-in-the-extension-store)):
+
+| Member | Description |
+|---|---|
+| `IIpcExtensionManager.CreateExtensionVersionList(ctx)` / `CreateExtensionVersion(ctx)` | Empty `ICamIpcExtensionVersionList` / `ICamIpcExtensionVersion`; they live until the project is closed |
+| `IIpcExtensionManager.SetAvailableVersions(libraryId, versions, ctx)` | Keeps a copy of the versions and saves it for the current user; nil removes what was kept. Put the versions newest first: those the user can install, prereleases only when the user receives them in the store, and the installed version. Removed also when the library is unregistered. Fails when no library has the id or the file cannot be written |
+| `IIpcExtensionLibraryInfo.GetAvailableVersions(ctx)` | Copy of the kept versions, newest first; nil when the store has written none for the library, an empty list when the store has none. The installed version is the one whose `GetVersion` equals the library `Version` ignoring case |
+| `ICamIpcExtensionVersionList` | `GetCount`, `GetItem(index)`, `Add(version)` (fails on an empty or repeated Version, compared ignoring case), `GetStoreLink` / `SetStoreLink` — link that opens the card of the extension in the store of the start page |
+| `ICamIpcExtensionVersion` | `Version`, `Prerelease`, `PublishedAt` (OLE date in UTC; the helper uses `DateTime`), `RequiresRestart`, `MinCamVersion`, `Compatible`, `Withdrawn`, `ReleaseNotes` — each as `Get…` / `Set…` |
+
+Helpers: `ExtensionVersionListHelper` (`Count()`, `GetItem(index)`, `Add(versionCom)`, `GetStoreLink()`, `SetStoreLink(value)`), `ExtensionVersionHelper` (`Get…` / `Set…` for every field), `emCom.SetAvailableVersions(libraryId, versionsCom)`.
+
+### Library builders
+
+Extensions of the `library_builder` group build an extension library from its source project (CAMAPI: [Building an extension library](../api/entry-points.md#iextensionlibrarybuilder--building-an-extension-library)). Over IPC the entry point is `IIpcExtensionLibraryBuilder`, obtained with `GetSingletonExtension(id)` and a cast:
+
+```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.Extensions;
+using CAMIPC.DotnetHelper;
+
+// appCom: ComWrapper<ICamIpcApplication>
+var builderIds = appCom.GetLibraryBuilderIds();                 // ids of the library_builder group
+using var builderExtensionCom = appCom.GetCSharpLibraryBuilder(); // "Extension.LibraryBuilder.CSharp"
+using var builderCom = builderExtensionCom.CreateBuilder();       // throws when the build environment is not usable
+builderCom.SetProjectPath(@"C:\src\MyExtension");                 // folder of the project or its project file
+// builderCom.SetOutputFolder(...)                                // empty = the bin subfolder of the project
+
+using var buildCom = builderCom.Run();                            // returns at once
+while (!buildCom.WaitFor(1000))
+{
+    // the build goes on; buildCom.Cancel() stops it
+}
+if (buildCom.GetState() != TExtensionLibraryBuildState.elbsSucceeded)
+{
+    using var diagnosticsCom = buildCom.GetDiagnostics();
+    throw new Exception(diagnosticsCom.GetText());
+}
+var settingsPath = buildCom.GetSettingsPath();                   // *.settings.json next to the library
+```
+
+`ICamIpcExtensionLibraryBuild`: `GetState` (`elbsRunning`, `elbsSucceeded`, `elbsFailed`, `elbsCancelled`), `WaitFor(timeout)` (negative = no limit; polls the state, so no ENCY thread is held), `Cancel` (does nothing once the build has ended or started writing its files), `GetDiagnostics` → `ICamIpcExtensionLibraryBuildDiagnosticList` (`GetCount`, `GetItem`, `GetText` — all messages, one per line; empty while running), `GetLibraryPath`, `GetSettingsPath` (both empty unless the build succeeded). Each diagnostic: `GetSeverity`, `GetCode`, `GetFilePath`, `GetLine`, `GetColumn`, `GetDescription`. `Run` fails while the previous build of the same builder is running; two builds must not write into one output folder at once.
+
 ---
 
 ## ICamIpcMacroManager
 
-IPC mirror of `ICamApiMacroManager` — list and run existing macros, and create new ones. See [docs/api/application.md](../api/application.md#icamapimacromanager) for the full conceptual model; this section gives the IPC helper surface. (Writing the body of a macro itself is covered in [docs/macros](../macros/README.md).)
+IPC mirror of `ICamApiMacroManager` — list and run existing macros, and create new ones. See [docs/api/application.md](../api/application.md#icamapimacromanager) for the full conceptual model; this section gives the IPC helper surface, and [macros.md](macros.md) walks through recording and its guard cases. (Writing the body of a macro itself is covered in [docs/macros](../macros/README.md).)
 
 ```csharp
 using var macroMgrCom = appCom.MacroManager();   // ComWrapper<ICamIpcMacroManager>
@@ -341,15 +485,18 @@ macroMgrCom.Execute("MyMacro", paramsJson);             // paramsJson "" = recor
 | `CreateMacroInstance()` / `AddMacro(info)` / `RemoveMacro(id, deleteSources)` | Manage macros |
 | `GetMacroBuilder()` → `ComWrapper<ICamIpcMacroBuilder>` | Build macros (below) |
 | `NotifyMacroStep(i)` / `OpenInEditor(info)` | Step notify / open source |
+| `ExportMacro(id, targetPath)` / `ImportMacro(sourcePath)` → `ComWrapper<ICamIpcMacroInfo>` | Export to / import from a self-contained `.dmcr` archive; `ImportMacro` overwrites a macro with the same id |
 
 ### ICamIpcMacroInfo
 
-`MacroInfoHelper`: getters `Id()`, `Caption()`, `Description()`, `MacroPath()`, `ExecutablePath()`, `LanguageId()`, `ExecuteExtensionId()`, `StepCount()`, `GetStep(i)`; setters `SetId(v)` … `SetExecuteExtensionId(v)` (for the `CreateMacroInstance` → fill → `AddMacro` flow).
+`MacroInfoHelper`: getters `Id()`, `Caption()`, `Description()`, `MacroPath()`, `ExecutablePath()`, `LanguageId()`, `ExecuteExtensionId()`, `StepCount()`, `GetStep(i)`; setters `SetId(v)` … `SetExecuteExtensionId(v)` (for the `CreateMacroInstance` → fill → `AddMacro` flow). The macro variables of `ICamApiMacroInfo` (`VariableCount`, `Variable[index]`) are not exposed over IPC.
 
 ### Discovering overridable step parameters
 
 `MacroStepInfoHelper`: `DisplayText()`, `ParamCount()`, `GetParam(i)`, `GroupCaption()`.
-`MacroStepParamHelper`: `Key()`, `LabelText()`, `ParamType()` (`TMacroCommandParamType`), `Required()`, `DefaultValue()`, `ValuesString()`.
+`MacroStepParamHelper`: `Key()`, `LabelText()`, `ParamType()` (`TMacroCommandParamType`; the raw `GetParamType` returns its integer ordinal), `Required()`, `DefaultValue()`, `ValuesString()`.
+
+Not over IPC: the presentation flags of `ICamApiMacroStepInfo` (`IsComposite`, `IsModelItem`, `SupportsUseCurrent`, `IsUseCurrent`, `OpType`, `PropPath`, `CommandType`) and `Caption` / `VariableName` of `ICamApiMacroStepParam`.
 
 ### Creating a macro programmatically
 
@@ -360,9 +507,8 @@ using var cmdsCom    = builderCom.GetCommandsManager();
 cmdsCom.Start();
 using (var cd = cmdsCom.CreateCommandData(TMacroCommandType.mctCreateOperation))
 {
+    // OperationType is required; the other keys come from the schema (below)
     cd.SetStr("OperationType", "HoleMachiningOp");
-    cd.SetStr("TypeCaption",   "Hole machining");
-    cd.SetStr("Name",          "Op1");
     cmdsCom.RegisterCommand(cd);
 }
 cmdsCom.Stop();
@@ -372,7 +518,7 @@ main.SetId("MyMacro");
 main.SetCaption("My macro");
 main.SetCreateOperations(true);
 main.SetOutputFolder(outputFolder);
-main.SetExecuteExtensionId("Extension.MacroRunner.Dotnet");
+// main.SetExecuteExtensionId(...)   // id of the extension that runs the macro
 
 using var lang = builderCom.CreateLanguageSettings("dotnet");
 lang.SetTargetFramework("net8.0-windows");
@@ -392,6 +538,10 @@ string builtPath  = builderCom.Save();
 cmdsCom.AddStrategyState();   // or AddMachineState() / AddWorkpieceState() / AddRecognizeFeature()
 ```
 
+`AddOperationsState(operationIds)` of `ICamApiMacroCommandsManager` has no IPC counterpart.
+
+**Environment.** `builderCom.CheckEnvironment(lang)` reports (throws, through the helper) when the environment to build a macro of that language is not ready; `builderCom.SetupEnvironment(lang)` tries to fix it. `builderCom.Update(macroInfoCom)` updates a macro from the fields of the given `ICamIpcMacroInfo`.
+
 ### Command field-key schema (authoritative, at runtime)
 
 Get the schema provider (`ICamIpcMacroCommandSchema`) from the commands manager; `GetFlatCommand` returns an `ICamIpcMacroCommandFieldList` (indexed list of field descriptors). The `Fields()` helper reads it in one pass:
@@ -410,7 +560,7 @@ foreach (var f in fieldsCom.Fields())
 ```csharp
 using var boxCom = schemaCom.GetClassItemCommand(
     TMacroCommandType.mctSetWorkpiecePrimitive, "TBoxLinkItem");
-// discriminators: "TBoxLinkItem", "TCylLinkItem", "TStockLinkItem", "TAutoLinkItem"
+// the discriminator is the class name of the item, e.g. "TBoxLinkItem", "TStockLinkItem", "TAutoLinkItem"
 ```
 
 An empty list (`GetCount() == 0`) means the command type / discriminator has no documented schema yet.
@@ -418,14 +568,18 @@ An empty list (`GetCount() == 0`) means the command type / discriminator has no 
 ### Command bag and helpers
 
 - `MacroCommandSchemaHelper`: `GetFlatCommand(type)`, `GetClassItemCommand(type, discriminator)` → `ComWrapper<ICamIpcMacroCommandFieldList>` (on the provider from `GetCommandSchema`).
-- `MacroCommandFieldListHelper`: `GetCount()`, `GetKey(i)`, `GetFieldType(i)`, `GetRequired(i)`, and `Fields()` to read the whole list at once.
+- `MacroCommandFieldListHelper`: `GetCount()`, `GetKey(i)`, `GetFieldType(i)` (`TMacroCommandParamType`; the raw call returns the integer ordinal), `GetRequired(i)`, and `Fields()` to read the whole list at once (`MacroCommandField` records: `Key`, `FieldType`, `Required`).
 - `MacroCommandDataHelper`: `CommandType()`, `GetStr/GetInt/GetFloat/GetBool(key)`, `SetStr/SetInt/SetFloat/SetBool(key, value)` (setters work only on a bag from `CreateCommandData`).
-- Language `"dotnet"` → .NET macro (`TargetFramework`/`SDKVersion`/`References` via `MacroBuilderLanguageSettingsHelper`); `"script"` → script macro.
-- List-bearing commands (which the scalar bag cannot hold) have dedicated typed methods on the commands manager: `RegisterSetDriveFaceItemProperties`, `RegisterAddFixture`, `RegisterSetFixtureItemStock`/`Color`/`Caption`.
+- `MacroCommandsManagerHelper`: `Start()`, `Stop()`, `CreateCommandData(type)`, `RegisterCommand(data)`, `GetCommandSchema()`, `IsStarted()` (raw `GetIsStarted`), `AddMachineState()`, `AddWorkpieceState()`, `AddStrategyState()`, `AddRecognizeFeature()`.
+- `MacroBuilderHelper`: `CheckEnvironment(lang)`, `SetupEnvironment(lang)`, `CreateMainSettings()`, `CreateLanguageSettings(languageId)`, `CreateMacro(main, lang)`, `Save()`, `Update(macroInfo)`, `GetCommandsManager()`.
+- `MacroBuilderSettingsHelper`: `Id`/`SetId`, `Caption`/`SetCaption`, `Description`/`SetDescription`, `OutputFolder`/`SetOutputFolder`, `ExecuteExtensionId`/`SetExecuteExtensionId`, `CreateOperations`/`SetCreateOperations`.
+- Language `"dotnet"` → .NET macro (`TargetFramework`/`SDKVersion`/`References` via `MacroBuilderLanguageSettingsHelper`); `"spr"` → script macro (the .NET getters return empty, the setters do nothing). Any other id fails with `rsError`.
 
 ---
 
 ## ICamIpcUtilityManager / ICamIpcUtilityInfo
+
+IPC mirror of `ICamApiUtilityManager` ([../api/application.md](../api/application.md#icamapiutilitymanager)). The only helper is the accessor `appCom.UtilityManager()`; the members are called raw.
 
 ### ICamIpcUtilityManager
 
@@ -433,7 +587,7 @@ An empty list (`GetCount() == 0`) means the command type / discriminator has no 
 GetListInfo(ctx) → ICamIpcListUtilityInfo*
 Execute(uid, ctx)
 Reload()
-GetUtilsUiInfoJson(ctx) → string
+GetUtilsUiInfoJson(ctx) → string   // JSON with the UI-related info about the utilities
 ```
 
 ### ICamIpcUtilityInfo — read-only utility descriptor
@@ -446,29 +600,53 @@ GetHint(ctx) → string
 GetIconPath(ctx) → string
 ```
 
+`ICamIpcListUtilityInfo`: `Count()`, `Get(index)`, `Add`, `Remove`, `RemoveAt` — no context.
+
 ### Usage example
 
 ```csharp
-var utilMgr = app.GetUtilityManager(ref ctx);
-var list    = utilMgr.GetListInfo(ref ctx);
-int count   = list.Count();
-for (int i = 0; i < count; i++)
+using CAMAPI.DotnetHelper;
+using CAMIPC.DotnetHelper;
+using CAMIPC.ExecuteContext;
+
+using var utilMgrCom = appCom.UtilityManager();
+using var listCom = utilMgrCom.InvokeAndWrap(m =>
 {
-    var info = list.Get(i);
-    string uid  = info.GetUid(ref ctx);
-    string name = info.GetName(ref ctx);
+    var ctx = new TExecuteContext();
+    return (m.GetListInfo(ref ctx), ctx.ResultStatus);
+});
+
+var count = listCom.Invoke(l => l.Count());
+for (var i = 0; i < count; i++)
+{
+    using var infoCom = listCom.InvokeAndWrap(l => l.Get(i));
+    var uid = infoCom.Invoke(info =>
+    {
+        var ctx = new TExecuteContext();
+        return (info.GetUid(ref ctx), ctx.ResultStatus);
+    });
+    var name = infoCom.Invoke(info =>
+    {
+        var ctx = new TExecuteContext();
+        return (info.GetName(ref ctx), ctx.ResultStatus);
+    });
     Console.WriteLine($"{uid}: {name}");
 }
 
 // Execute by UID:
-utilMgr.Execute("MyUtility.UID", ref ctx);
+utilMgrCom.Invoke(m =>
+{
+    var ctx = new TExecuteContext();
+    m.Execute("MyUtility.UID", ref ctx);
+    return ctx.ResultStatus;
+});
 ```
 
 ---
 
 ## IIpcLogger
 
-Writes log entries into the ENCY log stream from an external process.
+The logger used for logging the IPC interaction (`CAMIPC.IpcInteraction`; `TLogEventType` and `LogItem` come from `CAMAPI.Logger`). The client reaches it through the read/write property `IIpcHelper.Logger` ([connection.md](connection.md)). There is no `.NET` helper for it.
 
 ### Methods
 
@@ -502,68 +680,113 @@ things they must actually see.
 > imported the interface from `CAMIPC.Helper`, must be updated.
 
 ```csharp
-// Obtain via ICamIpcSingletons:
-IIpcLogger logger = /* from singletons */;
+using CAMAPI.DotnetHelper;
+using CAMAPI.Logger;
+using CAMIPC.Helper;
+using CAMIPC.IpcInteraction;
 
-logger.info("IPC session started");
-logger.warning("Connection latency is high");
-logger.error("Failed to load project");
+// helperCom: ComWrapper<IIpcHelper>, see connection.md
+using var loggerCom = helperCom.InvokeAndWrap(h => h.Logger);
+if (!loggerCom.IsNull)
+{
+    loggerCom.Invoke(logger =>
+    {
+        logger.info("IPC session started");
+        logger.warning("Connection latency is high");
+        logger.error("Failed to load project");
 
-logger.log(new LogItem {
-    EventType = TLogEventType.leInfo,
-    message   = "structured entry",
-    srcModule = "MyTool"
-});
+        logger.log(new LogItem {
+            EventType = TLogEventType.leInfo,
+            message   = "structured entry",
+            srcModule = "MyTool"
+        });
+    });
+}
 ```
 
 ---
 
 ## ICamIpcXmlPropPointer / ICamIpcXmlPropArray
 
-IPC proxies for navigating the ENCY XML-property tree (the internal data model). These are the IPC equivalents of `IST_XMLPropPointer` / `IST_XMLPropArray`.
+IPC proxies for navigating the ENCY XML-property tree (the internal data model). These are the IPC equivalents of `IST_XMLPropPointer` / `IST_XMLPropArray`. A root comes from, for example, `ICamIpcTechOperation.XMLProp` or `SaveToXmlProp(ctx)`, `ICamIpcMachine.XMLProp` (helper `machineCom.XMLProp()`), `ICamIpcUserTechOperationInfo.XMLProp` and `ICamIpcMachiningToolInfo.ToolProperties`.
 
 ### ICamIpcXmlPropPointer
 
-| Member | Type | Description |
+A child value can be read and written two ways:
+
+- **Indexed properties** — `Flt[name]`, `Int[name]`, `Bol[name]`, `Str[name]` (read/write), `Ptr[name]`, `Arr[name]`, `CStr[name]` (read-only). No `TExecuteContext`.
+- **Methods with `TExecuteContext`** — `GetFloat`/`SetFloat`, `GetInteger`/`SetInteger`, `GetBoolean`/`SetBoolean`, `GetString`/`SetString`, `GetCalculatedString`, `GetPointer`, `GetArray`: a missing property gives an error in the context. The helpers use these.
+
+| Member | Helper (`XmlPropPointerHelper`) | Description |
 |---|---|---|
-| `GetInstanceId() → string` | — | IPC instance identifier |
-| `Flt[name]` | `double` RW | Read/write a float child property by name |
-| `Int[name]` | `integer` RW | Read/write an integer child property by name |
-| `Bol[name]` | `boolean` RW | Read/write a boolean child property by name |
-| `Str[name]` | `WideString` RW | Read/write a string child property by name |
-| `Ptr[name]` | `ICamIpcXmlPropPointer*` R | Navigate to a child pointer property |
-| `Arr[name]` | `ICamIpcXmlPropArray*` R | Navigate to a child array property |
-| `CStr[name]` | `WideString` R | Calculated (formula-expanded) string value |
+| `GetInstanceId() → string` | `InstanceId()` | IPC instance identifier |
+| `Flt[name]`, `GetFloat(name, ctx)`, `SetFloat(name, value, ctx)` | `Flt(name)`, `SetFlt(name, value)` | Float child value |
+| `Int[name]`, `GetInteger(name, ctx)`, `SetInteger(name, value, ctx)` | `Int(name)`, `SetInt(name, value)` | Integer child value |
+| `Bol[name]`, `GetBoolean(name, ctx)`, `SetBoolean(name, value, ctx)` | `Bol(name)`, `SetBol(name, value)` | Boolean child value |
+| `Str[name]`, `GetString(name, ctx)`, `SetString(name, value, ctx)` | `Str(name)`, `SetStr(name, value)` | String child value |
+| `CStr[name]`, `GetCalculatedString(name, ctx)` | `CStr(name)` | Calculated (formula-expanded) string value |
+| `Ptr[name]`, `GetPointer(name, ctx)` → `ICamIpcXmlPropPointer*` | `Ptr(name)` | Navigate to a child pointer property |
+| `Arr[name]`, `GetArray(name, ctx)` → `ICamIpcXmlPropArray*` | `Arr(name)` | Navigate to a child array property |
+| `PropExists[name]` → `boolean` | `PropExists(name)` | Whether the property exists. Unlike the typed getters, checking a missing key this way does not raise a "Property access error" notification in ENCY |
+| `Parent`, `Sibling`, `Child` | `Parent()`, `Sibling()`, `Child()`, `Children()` | Tree navigation: nil (`IsNull` wrapper) for the root, the last sibling, no children. `Children()` returns the direct children — dispose every item |
+| `Name` | `Name()` | Property name — the one to pass to the getters of the parent |
+| `Caption` | `Caption()` | Caption as shown in ENCY |
+| `DefaultValue` | `DefaultValue()` | Default value as text |
+| `SimpleType` | `SimpleType()` | `TSTSimplePropType`: which getter reads the property, or whether it is a group or an array |
+| `ParamType` | `ParamType()` | Property type name |
+
+Each typed helper (`Flt`, `SetFlt`, ..., `Ptr`, `Arr`, `CStr`) also has an overload with a trailing `ignoreMissing` flag: with `true` a missing property gives `0` / `false` / `""` / an `IsNull` wrapper, or the write is skipped, instead of an exception.
 
 ```csharp
-// Example: read cutting speed from a tech-operation property tree
-double speed = op.Ptr["CuttingConditions"].Flt["CuttingSpeed"];
+using CAMAPI.DotnetHelper;
+using CAMIPC.DotnetHelper;
+using CAMIPC.XmlProp;
 
-// Write a parameter:
-op.Ptr["CuttingConditions"].Flt["FeedRate"] = 0.15;
+static void DumpProperty(ComWrapper<ICamIpcXmlPropPointer> propCom, string propertyName)
+{
+    // Check the key first: no "Property access error" notification for a missing one
+    if (propCom.PropExists(propertyName))
+        Console.WriteLine($"{propertyName} = {propCom.Str(propertyName)}");
+
+    // Walk the direct children
+    foreach (var childCom in propCom.Children())
+    {
+        using (childCom)
+            Console.WriteLine($"{childCom.Name()} ({childCom.Caption()}): {childCom.ParamType()}");
+    }
+}
+
+// operationCom: ComWrapper<ICamIpcTechOperation>
+using var propCom = operationCom.InvokeAndWrap(op => op.XMLProp);
 ```
 
 ### ICamIpcXmlPropArray
 
-| Member / Method | Description |
-|---|---|
-| `TopItem` | RW — index of the last item (count − 1) |
-| `Itm[index]` | R — get item by index |
-| `AddItem(item) → integer` | Appends an item; returns the new index |
-| `Insert(item, index)` | Inserts before `index` |
-| `Delete(index)` | Removes item at `index` |
-| `ExtractItem(index) → ICamIpcXmlPropPointer*` | Removes and returns item at `index` |
-| `Clear()` | Removes all items |
-| `IndexOf(item) → integer` | Returns the index of an item, or −1 |
-| `CreateNewItem(id) → ICamIpcXmlPropPointer*` | Creates a new typed item (if allowed by schema) |
+No member takes a `TExecuteContext`.
+
+| Member / Method | Helper (`XmlPropArrayHelper`) | Description |
+|---|---|---|
+| `GetInstanceId() → string` | `InstanceId()` | IPC instance identifier |
+| `TopItem` | `TopItem()`, `SetTopItem(value)` | RW — index of the last item (count − 1) |
+| `Itm[index]` | `Itm(index)` | R — get item by index. It is the default indexed property: `array[index]` in C# |
+| `AddItem(item) → integer` | `AddItem(itemCom)` | Appends an item; returns the new index |
+| `Insert(item, index)` | `Insert(itemCom, index)` | Inserts at `index`, shifting the following items |
+| `Delete(index)` | `Delete(index)` | Removes item at `index` |
+| `ExtractItem(index) → ICamIpcXmlPropPointer*` | `ExtractItem(index)` | Removes and returns item at `index` |
+| `Clear()` | `Clear()` | Removes all items |
+| `IndexOf(item) → integer` | `IndexOf(itemCom)` | Returns the index of an item, or −1 |
+| `CreateNewItem(id) → ICamIpcXmlPropPointer*` | `CreateNewItem(id)` | Creates a new item of the type `id`, if items of this type are allowed in the array |
 
 ```csharp
 // Iterate over an array property:
-var arr = root.Arr["Operations"];
-for (int i = 0; i <= arr.TopItem; i++)
+static void ListItems(ComWrapper<ICamIpcXmlPropPointer> propCom, string arrayName)
 {
-    var item = arr.Itm[i];
-    string name = item.Str["Name"];
-    Console.WriteLine(name);
+    using var arrCom = propCom.Arr(arrayName);
+    var top = arrCom.TopItem();
+    for (var i = 0; i <= top; i++)
+    {
+        using var itemCom = arrCom.Itm(i);
+        Console.WriteLine(itemCom.Name());
+    }
 }
 ```

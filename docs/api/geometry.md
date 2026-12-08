@@ -1,6 +1,6 @@
 # Geometry — ENCY CAM API
 
-This document covers the full geometry domain of the ENCY CAM API: the model tree, entity inspection, B-rep traversal (Face / Loop / CoEdge / Surface / Curve), mesh access, coordinate systems, geometry import, interactive picking, and the geometry tree context-menu extension point.
+This document covers the full geometry domain of the ENCY CAM API: the model tree, entity inspection, B-rep traversal (Face / Loop / CoEdge / Surface / Curve), mesh access, coordinate systems, geometry import, interactive picking, the geometry tree context-menu extension point, sketching, nesting and the node under the mouse.
 
 All .NET examples use the `ComWrapper<T>` pattern and the extension methods from `CAMAPI.DotnetHelper`. Raw IDL access is shown as secondary "direct access" notes where it differs meaningfully.
 
@@ -27,6 +27,8 @@ All .NET examples use the `ComWrapper<T>` pattern and the extension methods from
 17. [Entity type reference](#17-entity-type-reference)
 18. [ICamApiGeometryModelSketcher — creating primitives](#18-icamapigeometrymodelsketcher--creating-primitives)
 19. [ICamApiPointSnapper — snapping points to faces](#19-icamapipointsnapper--snapping-points-to-faces)
+20. [ICamApiNesting — nesting of flat parts](#20-icamapinesting--nesting-of-flat-parts)
+21. [ICAMAPIGeometryObjectsVO — node under the mouse](#21-icamapigeometryobjectsvo--node-under-the-mouse)
 
 ---
 
@@ -35,42 +37,47 @@ All .NET examples use the `ComWrapper<T>` pattern and the extension methods from
 The geometry domain is built around a **tree of named nodes**. Each node (`ICAMAPIGeometryTreeNode`) carries one `ICAMAPIGeometryEntity` payload that describes what the node represents (group, face, curve, coordinate system, mesh, etc.). The tree is rooted at `ICAMAPIGeometryModel.RootNode`.
 
 ```
-ICAMAPIGeomLibrary            — factory: creates models, importers, extractors
+ICAMAPIGeomLibrary            — standalone factory: creates models, importers, extractors
   └─ ICAMAPIGeometryModel     — the whole geometry model (owns the tree)
        ├─ ICAMAPIGeometryTreeNode  — one node in the tree
-       │    └─ ICAMAPIGeometryEntity  — the actual geometry payload
-       │         ├─ ICamApiFaceGeometryEntity  → ICamApiFace
-       │         │    ├─ ICamApiLoop           → ICamApiCoEdge → ICamApiSurfaceCurve
-       │         │    └─ ICamApiSurface        (NURBS form available)
-       │         ├─ ICamApiCurveGeometryEntity → ICamApiCurve / ICamApiCurve5D
-       │         └─ ICamApiCSGeometryEntity    (4×4 matrix)
-       └─ ICAMAPIGeometryTreeNodeIterator  — depth-first tree walker
+       │    ├─ ICAMAPIGeometryEntity  — the actual geometry payload
+       │    │    ├─ ICamApiFaceGeometryEntity  → ICamApiFace
+       │    │    │    ├─ ICamApiLoop           → ICamApiCoEdge → ICamApiSurfaceCurve / ICamApiEdge
+       │    │    │    └─ ICamApiSurface        (NURBS form available)
+       │    │    ├─ ICamApiCurveGeometryEntity → ICamApiCurve / ICamApiCurve5D
+       │    │    └─ ICamApiCSGeometryEntity    (4×4 matrix)
+       │    ├─ AsCadModel()   → ICadApiModel   (CAD group, see cad.md)
+       │    ├─ AsNesting()    → ICamApiNesting (§20)
+       │    └─ AsScadModel()  → IScadApiModel  (SCAD drawing)
+       ├─ ICAMAPIGeometryTreeNodeIterator  — depth-first tree walker
+       └─ ICamApiGeometryModelSketcher     — the same object, QI for sketching (§18)
 ```
 
-The library (`ICAMAPIGeomLibrary`) is accessed from the active project via `ICamApiProject.CAMAPIGeomModel` (model) and `ICamApiProject.GeomImporter` (importer), or created standalone through the library factory. It is **not** obtained through `ICAMAPIGeomLibrary` directly in most extension scenarios — instead the project exposes the model and importer directly.
+In an extension, take the model and the importer from the active project: `ICamApiProject.CAMAPIGeomModel` and `ICamApiProject.GeomImporter` (helpers `projectCom.CAMAPIGeomModel()` and `projectCom.GeomImporter()`). `ICAMAPIGeomLibrary` is only for working with geometry outside a project (§2) — no CAMAPI interface returns it.
 
 ---
 
 ## 2. ICAMAPIGeomLibrary — factory
 
-`ICAMAPIGeomLibrary` is a low-level factory used when creating geometry models outside of a project context (e.g., in standalone utilities or unit tests).
+`ICAMAPIGeomLibrary` is a low-level factory used when creating geometry models outside of a project context (e.g., in standalone utilities or unit tests). No CAMAPI interface returns it: the standalone example loads `OSDMaker.dll` from the ENCY `Bin64` folder and calls its `CreateCAMAPIGeometryLibrary` export — see [`Geometry/OSDMakerExampleNet/Program.cs`](../../Geometry/OSDMakerExampleNet/Program.cs).
 
 ### Properties
 
-| Property | Type | Access | Description |
-|---|---|---|---|
-| `HideUserMessages` | `bool` | R/W | Suppress interactive dialogs during import |
-| `VisTolerancePercent` | `int` | R/W | Visualization chord tolerance, 0–100 |
-| `SearchFontFolder` | `string` | R/W | Priority folder for font files (useful in CI/VM environments) |
+| Property | Type | Access | Helper | Description |
+|---|---|---|---|---|
+| `HideUserMessages` | `bool` | R/W | `HideUserMessages()` / `SetHideUserMessages(v)` | Do not show user messages |
+| `VisTolerancePercent` | `int` | R/W | `VisTolerancePercent()` / `SetVisTolerancePercent(v)` | Visualization accuracy, percent (0–100) |
+| `SearchFontFolder` | `string` | R/W | `SearchFontFolder()` / `SetSearchFontFolder(v)` | Priority folder for font files (useful in CI/VM environments) |
 
 ### Methods
 
 | Method | Returns | Description |
 |---|---|---|
 | `CreateGeometryModel()` | `ICAMAPIGeometryModel` | Create a new empty geometry model |
-| `CreateGeometryImporter()` | `ICAMAPIGeometryImporter` | Create an importer bound to no model yet |
-| `CreateTurnGeneratrixExtractor()` | `ICMAPITurnGeneratrixExtractor` | Create a lathe generatrix extractor |
-| `CreateFacesToTriangulatedFilesConverter()` | `ICamApiFacesToTriangulatedFilesConverter` | Create a face-to-mesh file converter |
+| `CreateGeometryImporter()` | `ICAMAPIGeometryImporter` | Create an importer; set its `GeometryModel` before importing (§12) |
+| `CreateProjectEtalonFormer()` | `ICAMAPIProjectEtalonFormer` | Etalon former for comparing projects in unit tests |
+| `CreateTurnGeneratrixExtractor()` | `ICMAPITurnGeneratrixExtractor` | Create a lathe generatrix extractor (§15) |
+| `CreateFacesToTriangulatedFilesConverter()` | `ICamApiFacesToTriangulatedFilesConverter` | Create a face-to-STL/OSD converter (§16). No helper — call it through `InvokeAndWrap` |
 
 ### .NET helper usage
 
@@ -79,6 +86,9 @@ The library (`ICAMAPIGeomLibrary`) is accessed from the active project via `ICam
 geomLibCom.SetHideUserMessages(true);
 using var modelCom = geomLibCom.CreateGeometryModel();
 using var importerCom = geomLibCom.CreateGeometryImporter();
+importerCom.SetGeometryModel(modelCom);
+using var nodeCom = importerCom.ImportFileAsNode(@"C:\models\part.igs", "", false);
+modelCom.ExportSelectedToOSD(@"C:\out\part.osd");
 ```
 
 Helper class: `GeomLibraryHelper` in `CAMAPI.DotnetHelper`.
@@ -90,75 +100,82 @@ Helper class: `GeomLibraryHelper` in `CAMAPI.DotnetHelper`.
 Obtained in extension code via the active project:
 
 ```csharp
-using var modelCom = new ComWrapper<ICAMAPIGeometryModel>(activeProject.CAMAPIGeomModel);
+// projectCom is a ComWrapper<ICamApiProject>
+using var modelCom = projectCom.CAMAPIGeomModel();
 ```
+
+Helper class: `GeometryModelHelper` in `CAMAPI.DotnetHelper` (the nesting entry points are in `NestingHelper`).
 
 ### Properties
 
-| Property | Type | Access | Description |
-|---|---|---|---|
-| `RootNode` | `ICAMAPIGeometryTreeNode` | R | Root of the geometry tree |
-| `ActiveNode` | `ICAMAPIGeometryTreeNode` | R/W | Node that was most recently imported or activated |
+| Property | Type | Access | Helper | Description |
+|---|---|---|---|---|
+| `RootNode` | `ICAMAPIGeometryTreeNode` | R | `RootNode()` | Root of the geometry tree |
+| `ActiveNode` | `ICAMAPIGeometryTreeNode` | R/W | `ActiveNode()` / `SetActiveNode(nodeCom)` | Active node of the geometry tree. Older examples read it right after `ImportFile` to find the imported node — `ImportFileAsNode` returns that node directly (§12) |
 
 ### Methods
 
-| Method | Description |
+| Method (helper) | Description |
 |---|---|
-| `GetNodes()` | Returns `ICAMAPIGeometryTreeNodeIterator` for a depth-first walk |
-| `FindByFullName(fullName)` | Find a node by its full path name (e.g. `"Root/Body/Face_1"`) |
-| `Transform(node, matrix)` | Apply a `TST3DMatrix` transformation to a node |
+| `GetNodes()` | Returns `ICAMAPIGeometryTreeNodeIterator` for a depth-first walk (§5) |
+| `EnumerateNodes()` | Helper only: every node of the tree, depth first; each yielded node is disposed before the walk moves on |
+| `FindByFullName(fullName)` | Find a node by its full name, as `ICAMAPIGeometryTreeNode.FullName` returns it |
+| `Transform(nodeCom, matrix)` | Multiply the node by a `TST3DMatrix`. The IDL method returns `TResultStatus`; the helper throws on error |
 | `ExportSelectedToSTL(fileName)` | Export selected nodes to STL |
 | `ExportSelectedToOSD(fileName)` | Export selected nodes to OSD |
 | `ExportSelectedToDXF(fileName)` | Export selected nodes to DXF |
-| `DeselectAll()` | Deselect all nodes |
-| `DeleteNode(node)` | Remove a node from the tree |
-| `GetFaceListOfSelected()` | Returns `ICamApiFaceList` of selected face nodes |
-| `AddGroup(parentNode)` | Add an empty group node under `parentNode` |
-| `AddCadGroup(name, lcs?)` | Add a CAD-typed group (a fresh GeCAD model) at the given LCS; helper defaults `lcs` to identity. The returned node hosts an editable `ICadApiModel` — reach it with `AsCadModel()` from CADAPI.DotnetHelper |
 | `ExportSelectedToStep(fileName)` | Export selected nodes to a STEP file (experimental) |
-| `RegisterHandler(ident, handler, events)` | Subscribe an event handler (e.g. for `SelectionChanged`); `ident` is your key for unregistering, `events` is an optional `IListString` filter (empty = all) |
-| `UnregisterHandler(ident)` | Remove a previously registered handler by its `ident` |
+| `DeselectAll()` | Deselect all nodes, as a click on empty space of the view does: the view is redrawn and the change of the selection is reported, `ICamApiHandlerSelectionChanged` included |
+| `DeleteNode(nodeCom)` | Delete a node with its children. Operation job assignments and the feature finder learn of it as after the Delete button; the selection and the copy buffer change only if they hold deleted nodes. Error, nothing deleted, when the node can only be deleted together with others: a predefined node, a body edge or vertex, a part of a CAD body, an undeletable sketch curve or point, a node of an old sketch |
+| `SetVisibleByFullNames(fullNames, visible)` | Set `Visible` of every node named in the list (full names as `FindByFullName` takes them), with the same effect as setting it on each node: hiding or showing a folder does the same to the nodes under it, showing a node shows its parent folders too. The view is redrawn once for the whole list; a repeated name counts once, an empty list changes nothing. Error, nothing changed, when a name matches no node (the message lists such names). The helper takes `IEnumerable<string>` |
+| `GetFaceListOfSelected()` | Returns `ICamApiFaceList` of selected face nodes |
+| `AddGroup(nodeCom = null)` | Add an empty group node to the tree. The IDL argument is `Node`; the helper passes null when you omit it |
+| `AddCadGroup(name, lcs = null)` | Add a CAD-typed group (a fresh GeCAD model) under the current node; the helper defaults `lcs` to identity. The axes of the LCS must be of unit length, mutually perpendicular and right-handed within 2e-4 (axes rounded to four decimals pass) — they are then stored made exact; otherwise an error is reported and no group is created. The returned node hosts an editable `ICadApiModel` — reach it with `AsCadModel()` from CADAPI.DotnetHelper |
+| `AddScadDrawing(name, matrix = null, parent = null)` | Create a SCAD drawing (see [SCAD drawings](#scad-drawings) below) |
+| `CreateNesting(sourceNodeCom)` | Create a nesting of the curves under a node (§20) |
+| `RegisterHandler(ident, handler, events, out status)` | Raw only. Subscribe an event handler (currently `ICamApiHandlerSelectionChanged`); `ident` is your key for unregistering, `events` is an optional `IListString` filter of event names (empty list = every event the handler implements) |
+| `UnregisterHandler(ident, out status)` | Raw only. Remove a previously registered handler by its `ident` |
+| `SaveToEtalonReceiver(receiverCom)` | Save the model to an etalon receiver, to compare it in unit tests |
 
-Helper: `modelCom.ExportSelectedToStep(path)`, `modelCom.AddCadGroup("Fixtures")`. `AddCadGroup`
-is the entry point to the CAD axis (GeCAD) that sits on top of the geometry model.
+`AddCadGroup` is the entry point to the CAD axis (GeCAD) that sits on top of the geometry model: `modelCom.AddCadGroup("Fixtures")`.
 
 ### Finding a node by name
 
 ```csharp
-using var nodeCom = modelCom.InvokeAndWrap(m =>
-    (m.FindByFullName("Root/Body/Face_1", out var status), status));
+// fullName comes from nodeCom.FullName(), a picker result or a selection event
+using var nodeCom = modelCom.FindByFullName(fullName);   // throws on error
 ```
 
 ### Applying a transformation
 
 ```csharp
 // Shift a node by (100, 200, 0)
-var shiftMatrix = T3DMatrix.MakeShiftMatrix(new T3DPoint { X = 100, Y = 200, Z = 0 });
-// Nest Invoke so the node reference is acquired inside its own wrapper's MTA context
-geomNodeCom.Invoke(node =>
-    modelCom.Invoke(m => m.Transform(node, shiftMatrix)));
+var shift = MatrixHelper.Identity();
+shift.vT = new TST3DPoint { X = 100, Y = 200, Z = 0 };
+modelCom.Transform(geomNodeCom, shift);
 ```
 
-See full example: `Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodeTransformExample.cs`
+The example builds its matrices with `T3DMatrix.MakeShiftMatrix` / `MakeRotMatrix` from `Geometry.VecMatrLib`. See full example: [`Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodeTransformExample.cs`](../../Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodeTransformExample.cs)
 
-### Exporting the active node
+### Exporting the selection
 
 ```csharp
-using var modelCom = new ComWrapper<ICAMAPIGeometryModel>(activeProject.CAMAPIGeomModel);
-modelCom.Invoke(m => m.ExportSelectedToOSD(exportedFilePath, out var status));
+modelCom.ExportSelectedToOSD(exportedFilePath);   // throws on error
 ```
 
-See full example: `Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryModelExportExample.cs`
+See full example: [`Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryModelExportExample.cs`](../../Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryModelExportExample.cs)
 
 > **Direct access (IDL):** `ExportSelectedToOSD` takes an `[out] TResultStatus*` parameter. The .NET helper wraps this and throws on error.
 
 ### Observing selection changes
 
-Register a handler to be notified when the set of selected geometry nodes changes — both from interactive viewport picking and from programmatic `Selected` / `DeselectAll` calls. The handler object implements `ICamApiEventHandler` (the generic event-handler marker) together with `ICamApiHandlerSelectionChanged`. `AddedNodes` / `RemovedNodes` carry the `FullName` of the nodes that became / stopped being selected — resolve them via `FindByFullName`.
+Register a handler to be notified when the set of selected geometry nodes changes — both from interactive viewport picking and from programmatic `Selected` / `DeselectAll` calls. The handler object implements `ICamApiEventHandler` (the generic event-handler interface with `GetAsyncMode`, see [application.md](application.md)) together with `ICamApiHandlerSelectionChanged`. `AddedNodes` / `RemovedNodes` carry the `FullName` of the nodes that became / stopped being selected — resolve them via `FindByFullName`.
 
 ```csharp
 class SelectionWatcher : ICamApiEventHandler, ICamApiHandlerSelectionChanged
 {
+    public bool GetAsyncMode(string interfaceUid) => true;
+
     public void SelectionChanged(string handlerIdent, IListString addedNodes, IListString removedNodes)
     {
         for (int i = 0; i < addedNodes.Count(); i++)
@@ -167,9 +184,33 @@ class SelectionWatcher : ICamApiEventHandler, ICamApiHandlerSelectionChanged
 }
 
 var watcher = new SelectionWatcher();
-modelCom.Invoke(m => m.RegisterHandler("my-watcher", watcher, null, out var st));
+modelCom.Invoke(m =>
+{
+    m.RegisterHandler("my-watcher", watcher, new ListString(), out var status);   // empty list = all events
+    if (status.Code == TResultStatusCode.rsError)
+        throw new Exception(status.Description);
+});
 // ... later
-modelCom.Invoke(m => m.UnregisterHandler("my-watcher", out var st));
+modelCom.Invoke(m => m.UnregisterHandler("my-watcher", out var _));
+```
+
+`ListString` is the C# `IListString` implementation from `CAMAPI.DotnetHelper`.
+
+### SCAD drawings
+
+A geometry node can hold a SCAD drawing; its editing API is `IScadApiModel` (SCADAPI), not covered here.
+
+| Member | Description |
+|---|---|
+| `ICAMAPIGeometryModel.AddScadDrawing(Parent, Name, Matrix, out status)` | Create a SCAD drawing with one plane under `Parent` (null means the model root). `Matrix` is the plane's rigid local XY-to-drawing transform in model units. Preserves the selection and the active drawing/plane; does not add a SCAD Undo step. Returns the new node. Helpers: `modelCom.AddScadDrawing(name, matrix = null, parent = null)` (identity when `matrix` is null; throws) and `TryAddScadDrawing(name, matrix, parent, out status)` |
+| `ICAMAPIGeometryTreeNode.AsScadModel(out status)` | Raw only. The SCAD model of an existing drawing node. Ordinary nodes return null with a successful status; an unavailable SCAD bridge/core returns an error. Call on the application main thread |
+| `ICAMAPIGeometryTreeNode.GetDrawingFolder()` | Folder where the Import button of the geometry panel puts a new drawing when this node is the active one (§4) |
+| `ICAMAPIGeometryImporter.ImportDxfAsDrawing(...)` | Import a DXF file as a new SCAD drawing (§12) |
+
+```csharp
+using var drawingNodeCom = modelCom.AddScadDrawing("Plate");
+using var scadCom = drawingNodeCom.InvokeAndWrap(node =>
+    (node.AsScadModel(out var status), status));   // ComWrapper<IScadApiModel>
 ```
 
 ---
@@ -180,28 +221,44 @@ Each node in the geometry tree exposes parent/child/sibling links, forming a cla
 
 ### Properties
 
-| Property | Type | Access | Description |
-|---|---|---|---|
-| `Name` | `string` | R | Short name of this node |
-| `FullName` | `string` | R | Full path from root (e.g. `"Root/Body/Face_1"`) |
-| `Selected` | `bool` | R/W | Selection state |
-| `Visible` | `bool` | R/W | Visibility state |
-| `Parent` | `ICAMAPIGeometryTreeNode` | R | Parent node (`null` for root) |
-| `Child` | `ICAMAPIGeometryTreeNode` | R | First child node (`null` if none) |
-| `Sibling` | `ICAMAPIGeometryTreeNode` | R | Next sibling node (`null` if none) |
-| `GeometryEntity` | `ICAMAPIGeometryEntity` | R | The geometry payload |
+| Property | Type | Access | Helper | Description |
+|---|---|---|---|---|
+| `Name` | `string` | R | `Name()` | Identifier the node was imported or created with; renaming does not change it |
+| `DisplayName` | `string` | R | `DisplayName()` | Name as the user sees it in the geometry tree — what renaming changes. Equal to `Name` while the node has never been renamed |
+| `FullName` | `string` | R | `FullName()` | Full name of the node — the key `FindByFullName`, `SetVisibleByFullNames` and the selection event use |
+| `Selected` | `bool` | R/W | `Selected()` / `SetSelected(v)` | Selection state. Setting it acts as selecting the node in the window: the view is redrawn and the change of the selection is reported, `ICamApiHandlerSelectionChanged` included |
+| `Visible` | `bool` | R/W | `Visible()` / `SetVisible(v)` | Visibility state |
+| `Parent` | `ICAMAPIGeometryTreeNode` | R | `Parent()` | Parent node (`null` for root) |
+| `Child` | `ICAMAPIGeometryTreeNode` | R | `Child()` | First child node (`null` if none) |
+| `Sibling` | `ICAMAPIGeometryTreeNode` | R | `Sibling()` | Next sibling node (`null` if none) |
+| `GeometryEntity` | `ICAMAPIGeometryEntity` | R | `GeometryEntity()` | The geometry payload (§6) |
+
+### Methods
+
+| Method (helper) | Description |
+|---|---|
+| `SetDisplayName(value)` | Rename the node, the same way the name field of the geometry properties panel does. The name must be unique among the siblings of the node, otherwise the rename is refused with an error (the helper throws) |
+| `MoveTo(targetFolderCom, asCopy = false)` | Move the node into another folder of the same model tree, as dragging it in the model tree does, or copy it there with its whole sub-tree when `asCopy` is true, as Ctrl+C / Ctrl+V do. Returns the moved node or its copy, which becomes the last child of the target folder; a copied CAD group stays an editable CAD model. Fails when the target is not a folder or is the node itself or one of its children; a move also fails when the node is a predefined folder or the target already holds it, a copy when the node cannot be copied |
+| `GetDrawingFolder()` | Folder where the Import button of the geometry panel puts a new drawing when this node is the active one: this node when it is a folder, otherwise its nearest parent folder. A node inside a CAD model or a sketch first leaves that subtree, because the subtree is rebuilt from its source. With no folder above, the model root. Pass it to `ImportDxfAsDrawing` (§12) |
+| `AsCadModel()` | CADAPI.DotnetHelper: CAD content of a CAD-typed node (below) |
+| `AsNesting()` | `NestingHelper`: the nesting of a nesting node, a null wrapper otherwise (§20) |
+| `AsScadModel(out status)` | Raw only: the SCAD drawing of a drawing node, null otherwise ([SCAD drawings](#scad-drawings)) |
+
+```csharp
+using var folderCom = modelCom.FindByFullName(targetFolderFullName);
+using var copyCom = nodeCom.MoveTo(folderCom, asCopy: true);
+copyCom.SetDisplayName("Fixture copy");
+```
 
 ### .NET helper
 
 The `GeometryTreeNodeHelper` extension class provides typed wrappers for all properties, plus:
 
 ```csharp
-// Enumerate only the direct children of a node
+// Enumerate only the direct children of a node.
+// Each child is disposed by the enumerator after the loop body — do not dispose it yourself.
 foreach (var childCom in nodeCom.EnumerateChildren())
-{
     Console.WriteLine(childCom.Name());
-    childCom.Dispose();
-}
 ```
 
 ### Rendering and tessellation
@@ -216,8 +273,9 @@ foreach (var childCom in nodeCom.EnumerateChildren())
 ### User parameters on a node
 
 Nodes carry free-form name/value parameters typed by `TCAMAPIGeomParamType` (`aptInteger`=0,
-`aptReal`=1, `aptString`=2, `aptBoolean`=3). System parameters added by the engine or at import
-time cannot be overwritten or deleted (attempting to do so throws).
+`aptReal`=1, `aptString`=2, `aptBoolean`=3; the enum lives in `CAMAPI.ResultStatus`). Values are
+passed as strings. System parameters added by the engine or at import time cannot be overwritten
+or deleted (the IDL reports an error, the helpers throw).
 
 | Helper method | Description |
 |---|---|
@@ -235,9 +293,9 @@ for (int i = 0; i < nodeCom.ParamsCount(); i++)
 ### CAD content of a node
 
 For a CAD-typed node, `nodeCom.AsCadModel()` (CADAPI.DotnetHelper) returns an `ICadApiModel`
-for inspecting or mutating the CAD content; it is null for non-CAD nodes (mesh, body, plain
-folders). This is the same CAD axis reached by `ICAMAPIGeometryModel.AddCadGroup`. Sketches,
-extrude, cuts, fillets: [cad.md](cad.md).
+for inspecting or mutating the CAD content; the wrapper is null (`IsNull`) for non-CAD nodes
+(mesh, body, plain folders). This is the same CAD axis reached by
+`ICAMAPIGeometryModel.AddCadGroup`. Sketches, extrude, cuts, fillets: [cad.md](cad.md).
 
 ---
 
@@ -248,19 +306,21 @@ extrude, cuts, fillets: [cad.md](cad.md).
 `ICAMAPIGeometryTreeNodeIterator` performs a **depth-first** walk. The `AsEnumerable()` extension method from `GeometryTreeNodeIteratorHelper` wraps it as a standard `IEnumerable`, with correct COM disposal.
 
 ```csharp
-using var iteratorCom = modelCom.InvokeAndWrap(m =>
-    (m.GetNodes(out var status), status));
+using var iteratorCom = modelCom.GetNodes();
 
 foreach (var nodeCom in iteratorCom.AsEnumerable())
 {
     // nodeCom is a ComWrapper<ICAMAPIGeometryTreeNode>
     // It is automatically disposed after the loop body
-    if (nodeCom.EntityType() == TCAMAPIGeometryEntityType.etFace)
+    using var entityCom = nodeCom.GeometryEntity();
+    if (!entityCom.IsNull && entityCom.EntityType() == TCAMAPIGeometryEntityType.etFace)
         Console.WriteLine(nodeCom.FullName());
 }
 ```
 
-The iterator exposes three navigation methods:
+`modelCom.EnumerateNodes()` (`GeometryModelHelper`) does the same walk without an explicit iterator.
+
+The iterator interface and its helpers (`GeometryTreeNodeIteratorHelper`, same names):
 
 | Method | Returns | Description |
 |---|---|---|
@@ -272,24 +332,25 @@ The iterator exposes three navigation methods:
 
 ### Manual low-level traversal (explicit MoveToChild / MoveToSibling)
 
-When you need direct control of the iterator (instead of the `AsEnumerable()` wrapper above), use `Invoke` / `InvokeAndWrap` for every access. Navigate to the deepest first child, then walk siblings:
+When you need direct control of the iterator (instead of the `AsEnumerable()` wrapper above), call the iterator helpers one by one. This walk goes down the chain of first children, then over the siblings at that level — the pattern the example uses:
 
 ```csharp
-using var iteratorCom = modelCom.InvokeAndWrap(m => m.GetNodes(out var status));
+using var iteratorCom = modelCom.GetNodes();
 
-// descend to the leaf level
-while (iteratorCom.Invoke(it => it.MoveToChild())) { }
+// descend along the first children
+while (iteratorCom.MoveToChild()) { }
 
 // walk all siblings at that level
 do
 {
-    using var nodeCom = iteratorCom.InvokeAndWrap(it => it.Current());
-    if (nodeCom.EntityType() == TCAMAPIGeometryEntityType.etFace)
+    using var nodeCom = iteratorCom.Current();
+    using var entityCom = nodeCom.GeometryEntity();
+    if (!entityCom.IsNull && entityCom.EntityType() == TCAMAPIGeometryEntityType.etFace)
         Console.WriteLine(nodeCom.Name());
-} while (iteratorCom.Invoke(it => it.MoveToSibling()));
+} while (iteratorCom.MoveToSibling());
 ```
 
-See full example: `Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodesIteratorExample.cs`
+See full example: [`Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodesIteratorExample.cs`](../../Geometry/ExtensionUtilityGeometryModelNet/project/main/GeometryNodesIteratorExample.cs)
 
 ### Collecting selected nodes
 
@@ -300,9 +361,10 @@ foreach (var nodeCom in iteratorCom.AsEnumerable())
     if (nodeCom.Selected())
         selectedNodes.Add(nodeCom.TransferOwnership()); // take ownership away from the iterator
 }
+// ... use them, then dispose every wrapper in selectedNodes
 ```
 
-See full example: `Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs`
+See full example: [`Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs`](../../Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs)
 
 ---
 
@@ -310,22 +372,27 @@ See full example: `Geometry/UtilityGeometryEntityReader/project/main/ExtensionGe
 
 Each tree node carries one `ICAMAPIGeometryEntity`. The entity's `EntityType` property determines what additional interface is available.
 
+```csharp
+using var entityCom = nodeCom.GeometryEntity();   // ComWrapper<ICAMAPIGeometryEntity>
+```
+
 ### ICAMAPIGeometryEntity properties
 
-| Property | Type | Access | Description |
-|---|---|---|---|
-| `EntityClass` | `string` | R | Internal class name string |
-| `EntityType` | `TCAMAPIGeometryEntityType` | R | Discriminator enum (see §17) |
-| `Color` | `int` | R/W | RGB color packed as integer |
-| `ParentColor` | `bool` | R/W | When `true`, entity inherits color from its parent node |
-| `UpdateStamp` | `long` | R | Monotonically increasing change counter |
+| Property | Type | Access | Helper | Description |
+|---|---|---|---|---|
+| `EntityClass` | `string` | R | `EntityClass()` | Internal class name string |
+| `EntityType` | `TCAMAPIGeometryEntityType` | R | `EntityType()` | Discriminator enum (see §17) |
+| `Color` | `int` | R/W | `Color()` / `SetColor(v)` | RGB color packed as integer. Setting it resets `ParentColor` to `false` |
+| `ParentColor` | `bool` | R/W | `ParentColor()` / `SetParentColor(v)` | When `true`, the entity inherits its color from the parent group and `Color` returns the parent's color |
+| `UpdateStamp` | `long` | R | `UpdateStamp()` | Monotonically increasing change counter |
+
+Helper class: `GeometryEntityHelper`.
 
 ### GetBoundBox
 
 ```csharp
-// Pass an identity matrix for the world bounding box
-var identity = T3DMatrix.Unit;
-var box = entityCom.GetBoundBox(identity);
+// The box is computed in the given LCS; identity gives model coordinates
+var box = entityCom.GetBoundBox(MatrixHelper.Identity());   // throws on error
 // box.Min and box.Max are TST3DPoint
 ```
 
@@ -333,48 +400,46 @@ var box = entityCom.GetBoundBox(identity);
 
 ### Specialised entity interfaces
 
-The raw COM object also implements one of the following interfaces depending on `EntityType`. Query with a direct cast inside `nodeCom.Invoke(...)`:
+The entity object also implements one of the following interfaces depending on `EntityType`. Query it with `AsInstanceOf<T>()` on the entity wrapper — it returns `null` when the interface is not implemented (a raw `node.GeometryEntity is ICamApiFaceGeometryEntity` cast inside `Invoke` does the same):
 
 #### ICamApiCSGeometryEntity (etCS)
 
 ```csharp
-nodeCom.Invoke(node =>
+using var csEntityCom = entityCom.AsInstanceOf<ICamApiCSGeometryEntity>();
+if (csEntityCom != null)
 {
-    if (node.GeometryEntity is ICamApiCSGeometryEntity entityCs)
-    {
-        var matrix = entityCs.Matrix; // TST3DMatrix — position/orientation
-        Console.WriteLine($"CS origin: {matrix.vT.X}, {matrix.vT.Y}, {matrix.vT.Z}");
-    }
-});
+    var matrix = csEntityCom.Matrix(); // TST3DMatrix — position/orientation (CSGeometryEntityHelper)
+    Console.WriteLine($"CS origin: {matrix.vT.X}, {matrix.vT.Y}, {matrix.vT.Z}");
+}
 ```
 
 #### ICamApiFaceGeometryEntity (etFace)
 
 ```csharp
-nodeCom.Invoke(node =>
+using var faceEntityCom = entityCom.AsInstanceOf<ICamApiFaceGeometryEntity>();
+if (faceEntityCom != null)
 {
-    if (node.GeometryEntity is ICamApiFaceGeometryEntity entityFace)
-    {
-        using var faceCom = ComWrapper.Create(entityFace.Face);
-        // work with ICamApiFace — see §7
-    }
-});
+    using var faceCom = faceEntityCom.Face();   // FaceGeometryEntityHelper
+    // work with ICamApiFace — see §7
+}
 ```
 
 #### ICamApiCurveGeometryEntity (etCurve)
 
 ```csharp
-nodeCom.Invoke(node =>
+using var curveEntityCom = entityCom.AsInstanceOf<ICamApiCurveGeometryEntity>();
+if (curveEntityCom != null)
 {
-    if (node.GeometryEntity is ICamApiCurveGeometryEntity entityCurve)
-    {
-        using var curveCom = ComWrapper.Create(entityCurve.Curve);
-        Console.WriteLine($"Length: {curveCom.Invoke(c => c.FullLen)}");
-    }
-});
+    using var curveCom = curveEntityCom.Curve();   // CurveGeometryEntityHelper
+    Console.WriteLine($"Length: {curveCom.FullLen()}");
+}
 ```
 
-Helper: `CurveGeometryEntityHelper.Curve(entityCom)` wraps the `Curve` property access so the returned `ICamApiCurve` is owned by a `ComWrapper`.
+Helpers: `CSGeometryEntityHelper.Matrix`, `FaceGeometryEntityHelper.Face`, `CurveGeometryEntityHelper.Curve` — the returned `ICamApiFace` / `ICamApiCurve` is owned by a `ComWrapper`.
+
+#### ICamApiPmiGeometryEntity (etPmi)
+
+A PMI annotation or a thread of an imported model: cast the entity to `ICamApiPmiGeometryEntity`. PMI has its own documentation page: [pmi.md](pmi.md).
 
 #### ICamApiImportedGeometryEntity (imported folder metadata)
 
@@ -387,8 +452,8 @@ A node that represents the root of an imported CAD model can be queried for the 
 | `importedCom.PLMObjectID()` | `string` | Identifier of the imported file in PLMManager (empty when `ImportedFromPLM` is false) |
 
 ```csharp
-using var importedCom = nodeCom.InvokeAndWrap(node => node as ICamApiImportedGeometryEntity);
-if (!importedCom.IsNull)
+using var importedCom = nodeCom.AsInstanceOf<ICamApiImportedGeometryEntity>();
+if (importedCom != null)
 {
     string src = importedCom.CADModelLocalFileName();
     bool   plm = importedCom.ImportedFromPLM();
@@ -398,7 +463,7 @@ if (!importedCom.IsNull)
 
 Helper class: `ImportedGeometryEntityHelper` in `CAMAPI.DotnetHelper`.
 
-See full entity-reading example: `Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs`
+See full entity-reading example: [`Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs`](../../Geometry/UtilityGeometryEntityReader/project/main/ExtensionGeometryEntityReader.cs)
 
 ---
 
@@ -415,7 +480,7 @@ ICamApiFace
 
 ### ICamApiFace
 
-Obtained from `ICamApiFaceGeometryEntity.Face` or from `ICamApiFaceList`.
+Obtained from `ICamApiFaceGeometryEntity.Face` or from `ICamApiFaceList`. Helper class: `FaceHelper` (helper names match the members below).
 
 | Member | Description |
 |---|---|
@@ -423,23 +488,26 @@ Obtained from `ICamApiFaceGeometryEntity.Face` or from `ICamApiFaceList`.
 | `Orientation` | `true` = face normal agrees with surface normal |
 | `GetFirstLoop()` | First `ICamApiLoop`; chain via `loop.GetNext()` |
 | `GetMesh(tol)` | Triangulate to `ICamApiMesh` at given tolerance |
-| `GetNurbsForm()` | Return face converted to NURBS representation |
-| `IsCylindricalHole(tol, ...)` | Convenience test; returns center, axis, radius, ZMin, ZMax |
+| `GetNurbsForm()` | Return the face converted to NURBS representation (an `ICamApiFace`) |
+| `IsCylindricalHole(tol, out center, out axis, out radius, out zMin, out zMax)` | Convenience test; `true` when the face is a cylindrical hole, with its center, axis direction, radius and Z range |
 | `SurfaceKind` | Classified analytic kind of the surface — `TCamApiSurfaceKind` |
-| `GetMinCurvatureRadius(tol)` | Minimum radius of curvature over the face; `MaxFloat` for a planar face |
-| `GetMaxCurvatureRadius(tol)` | Maximum radius of curvature over the face — on a sphere this is the sphere radius. `MaxFloat` when no finite curved direction exists (planar face, or the straight direction of a cylinder or cone) |
-| `GetPlane(out origin, out normal)` | If planar, returns plane origin and unit normal; `true` when planar |
-| `GetCylinder(out center, out axis, out radius)` | If cylindrical, returns axis and radius; `true` when cylindrical |
-| `GetCone(out center, out axis, out radius, out halfAngle)` | If conical, returns apex, axis, base radius and half-angle (rad); `true` when conical |
+| `GetMinCurvatureRadius(tol)` | Minimum radius of curvature over the face, sampled within its UV bounds; `MaxFloat` for a planar face |
+| `GetMaxCurvatureRadius(tol)` | Maximum radius of curvature of the iso-parametric curves sampled over the face — on a sphere this is the sphere radius. `MaxFloat` when no finite curved direction exists (planar face, or the straight direction of a cylinder or cone) |
+| `GetPlane(out origin, out normal)` | If planar, returns a point on the plane and the unit normal; `true` when planar. The normal is that of the surface, without the orientation of the face — `ICamApiFaceEvaluator.GetNormalAt` gives it with the orientation |
+| `GetCylinder(out center, out axis, out radius)` | If cylindrical, returns a point on the axis, the axis direction and the radius, recognized from the shape of the surface; `true` when cylindrical |
+| `GetCone(out center, out axis, out radius, out halfAngle)` | If conical, returns apex, axis, base radius and half-angle (rad), recognized from the shape of the surface; `true` when conical |
+| `GetSphere(out center, out radius, out isExact)` | If spherical, returns center and radius (always positive); `true` when spherical. A surface stored in the model as a sphere, moved or not, gives its own parameters (`isExact = true`); any other surface, an offset of a sphere too, gets them recognized from its shape (`isExact = false`) |
+| `GetTorus(out center, out axis, out majorRadius, out minorRadius, out isExact)` | If toroidal, returns center, unit axis (its sign is arbitrary), radius of the circle of tube centers and tube radius (always positive); `true` when toroidal. A stored torus gives its own parameters (`isExact = true`); any other surface gets them recognized from its shape and is accepted when its points lie within 0.1 mm of the found torus |
+| `CreateEvaluator()` | Create an `ICamApiFaceEvaluator` — nearest point and normal on this face (below) |
 
 #### Enumerate all loops
 
 ```csharp
+// Each loop is disposed by the enumerator when it moves on — do not dispose it yourself
 foreach (var loopCom in faceCom.EnumerateLoops())
 {
-    bool isOuter = loopCom.Invoke(l => l.IsOuter);
+    bool isOuter = loopCom.IsOuter();
     // ...
-    loopCom.Dispose();
 }
 ```
 
@@ -473,44 +541,93 @@ switch (faceCom.SurfaceKind())
     case TCamApiSurfaceKind.skConical:
         faceCom.GetCone(out var apex, out var coneAxis, out var baseRadius, out var halfAngle);
         break;
+
+    case TCamApiSurfaceKind.skSpherical:
+        faceCom.GetSphere(out var sphereCenter, out var sphereRadius, out var sphereIsExact);
+        break;
+
+    case TCamApiSurfaceKind.skToroidal:
+        faceCom.GetTorus(out var torusCenter, out var torusAxis,
+            out var majorRadius, out var minorRadius, out var torusIsExact);
+        break;
 }
 
 double rMin = faceCom.GetMinCurvatureRadius(0.01);   // MaxFloat for a plane
 ```
 
-`FaceHelper` exposes `SurfaceKind`, `GetMinCurvatureRadius`, `GetMaxCurvatureRadius`, `GetPlane`, `GetCylinder`, `GetCone`.
+`FaceHelper` exposes `SurfaceKind`, `GetMinCurvatureRadius`, `GetMaxCurvatureRadius`, `GetPlane`, `GetCylinder`, `GetCone`, `GetSphere`, `GetTorus`.
+
+#### Nearest point and normal — ICamApiFaceEvaluator
+
+`faceCom.CreateEvaluator()` returns an evaluator bound to the face. It finds the point of the face nearest to a point of space and gives the face normal there.
+
+- It holds **its own copy** of the face geometry, taken at creation: later changes of the face are not seen, and the evaluator stays usable after the face is gone.
+- Call `CreateEvaluator` on the thread that owns the face; the evaluator itself may then be used on any **one** thread. It keeps the working data of a calculation inside, so each thread creates its own evaluator and uses it without locking — never share one between threads.
+- `CreateEvaluator` returns null (an `IsNull` wrapper) for a face whose geometry cannot be copied.
+
+| Member (helper) | Description |
+|---|---|
+| `FindNearestPoint(point, tol)` | Point of the face nearest to `point` (given in the coordinates of the face). When the projection onto the surface falls outside the bounds of the face, the nearest point of its boundary is taken. Helper returns `(bool Found, TST2DPoint UV)`; the raw method returns `bool` with `out UV` |
+| `GetNormalAt(uv)` | Unit normal of the face at `uv` — the surface normal, reversed when the face is oriented against its surface (`ICamApiFace.Orientation` is `false`) |
+
+```csharp
+using var evaluatorCom = faceCom.CreateEvaluator();
+if (!evaluatorCom.IsNull)
+{
+    var (found, uv) = evaluatorCom.FindNearestPoint(new TST3DPoint { X = 10, Y = 5, Z = 0 }, 0.001);
+    if (found)
+    {
+        TST3DPoint normal = evaluatorCom.GetNormalAt(uv);
+    }
+}
+```
+
+Helper class: `FaceEvaluatorHelper`.
 
 ### ICamApiLoop
 
-| Member | Description |
+| Member (helper) | Description |
 |---|---|
-| `IsOuter` | `true` for the outer (boundary) loop |
-| `CoEdges` | `ICamApiCoEdgeIterator` for the co-edges in this loop |
+| `IsOuter()` | `true` for the outer (boundary) loop |
+| `CoEdges()` | `ICamApiCoEdgeIterator` for the co-edges in this loop |
+| `EnumerateCoEdges()` | Helper only: the co-edges of the loop as `IEnumerable` |
 | `GetNext()` | Next loop on the same face (`null` after last) |
-| `GetNurbsForm(needUVCurve)` | NURBS form of the loop boundary |
+| `GetNurbsForm(needUVCurve)` | NURBS form of the loop boundary — `ICamApiAbstractNurbsCurve` (§9) |
+
+Helper class: `LoopHelper`.
+
+### ICamApiCoEdgeIterator
+
+| Method | Returns | Description |
+|---|---|---|
+| `Next()` | `bool` | Move to the next co-edge |
+| `Prev()` | `bool` | Move to the previous co-edge |
+| `Current()` | `ICamApiCoEdge` | Current co-edge |
+| `Reset()` | — | Back to the start |
+
+`CoEdgeIteratorHelper.AsEnumerable()` walks it with `Reset` / `Current` / `Next` and disposes each co-edge after the loop body.
 
 ### ICamApiCoEdge
 
-| Member | Description |
+| Member (helper) | Description |
 |---|---|
-| `Geometry` | `ICamApiSurfaceCurve` — the trimming curve on the surface |
-| `Orientation` | Whether the curve direction agrees with the loop traversal direction |
-| `Edge` | The underlying `ICamApiEdge` (3D curve) this co-edge runs along |
+| `Geometry()` | `ICamApiSurfaceCurve` — the trimming curve on the surface |
+| `Orientation()` | Whether the curve direction agrees with the loop traversal direction |
+| `Edge()` | The underlying `ICamApiEdge` (3D curve) this co-edge runs along |
 
 #### Iterate co-edges
 
 ```csharp
-using var iterCom = loopCom.InvokeAndWrap(l => l.CoEdges);
-foreach (var coEdgeCom in iterCom.AsEnumerable())
+// Each co-edge is disposed by the enumerator after the loop body
+foreach (var coEdgeCom in loopCom.EnumerateCoEdges())
 {
     bool orientation = coEdgeCom.Orientation();
     using var curveCom = coEdgeCom.Geometry();
-    var startPt = curveCom.Invoke(c => c.StartPoint);
-    coEdgeCom.Dispose();
+    var startPt = curveCom.StartPoint();
 }
 ```
 
-Helper classes: `FaceHelper`, `CoEdgeHelper`, `CoEdgeIteratorHelper` in `CAMAPI.DotnetHelper`.
+Helper classes: `FaceHelper`, `LoopHelper`, `CoEdgeHelper`, `CoEdgeIteratorHelper` in `CAMAPI.DotnetHelper`.
 
 ### ICamApiEdge
 
@@ -525,7 +642,7 @@ Helper: `EdgeHelper` (`StartPoint`, `EndPoint`, `Length`).
 
 ### ICamApiSurfaceCurve
 
-A curve living on a surface (the 3D trim curve of a co-edge).
+A curve living on a surface (the 3D trim curve of a co-edge). Helper class: `SurfaceCurveHelper` (same names, as methods).
 
 | Property/Method | Description |
 |---|---|
@@ -533,15 +650,14 @@ A curve living on a surface (the 3D trim curve of a co-edge).
 | `StartPoint`, `EndPoint` | 3D start/end points |
 | `StartNormal`, `EndNormal` | Surface normal at start/end |
 | `StartTangent`, `EndTangent` | Curve tangent at start/end |
-| `SaveToReceiver(receiver, tMin, tMax, tol)` | Discretise into polyline via `ICamApiAbstractCurveReceiver` |
+| `SaveToReceiver(receiver, tMin, tMax, tolerance)` | Read the curve between `tMin` and `tMax`, calling the `ICamApiAbstractCurveReceiver` methods at each point; `tolerance` drives the point spacing. The helper takes the receiver as `ComWrapper<ICamApiAbstractCurveReceiver>` |
 
 ### ICamApiFaceList
 
-A flat list of faces, e.g. from `ICAMAPIGeometryModel.GetFaceListOfSelected()`.
+A flat list of faces, e.g. from `ICAMAPIGeometryModel.GetFaceListOfSelected()`. Helper class: `FaceListHelper` (`Count()`, `Face(i)`, `GetMesh(...)`).
 
 ```csharp
-using var faceListCom = modelCom.InvokeAndWrap(m =>
-    (m.GetFaceListOfSelected(out var status), status));
+using var faceListCom = modelCom.GetFaceListOfSelected();
 
 int count = faceListCom.Count();
 for (int i = 0; i < count; i++)
@@ -551,7 +667,7 @@ for (int i = 0; i < count; i++)
 }
 ```
 
-`GetMesh(index, tol, holeCappingSize, fromThread)` on `ICamApiFaceList` triangulates the i-th face with optional hole capping.
+`GetMesh(index, tol, holeCappingSize, fromThread)` on `ICamApiFaceList` triangulates the i-th face; the IDL gives no further description of `HoleCappingSize` and `FromThread`.
 
 ### Edge adjacency and convexity — ICamApiEdgeAnalyzer
 
@@ -563,8 +679,9 @@ It is a singleton extension — resolve it via `EdgeAnalyzerHelper.GetSingleton(
 |---|---|---|
 | `ICamApiEdgeAnalyzer` | `CreateFaceList()` | Create an empty `ICamApiFaceListBuilder` |
 | | `Build(faces, tolerance, out status)` | Analyze the face set → `ICamApiEdgeFaceInfoList` |
-| `ICamApiFaceListBuilder` | `AddFace(face)` / `AddRange(faces)` | Accumulate faces (`AddFace` surfaces failures via `TResultStatus`) |
+| `ICamApiFaceListBuilder` | `AddFace(face)` / `AddRange(faces)` | Accumulate faces (`AddFace` surfaces failures via `TResultStatus`; the older `Add(face)` is obsolete) |
 | | `Build()` | Immutable `ICamApiFaceList` snapshot |
+| | `Count`, `Face[i]`, `GetMesh(...)` | The builder is itself an `ICamApiFaceList` (it derives from it) |
 | `ICamApiEdgeFaceInfoList` | `Count`, `Item[i]` | Per-edge results |
 | | `GetByEdge(edge)` | Info for a given `ICamApiEdge` (endpoint match); null if none |
 | `ICamApiEdgeFaceInfo` | `FaceA`, `FaceB` | The two adjacent faces; `FaceB` is null for a boundary edge |
@@ -618,16 +735,24 @@ Descriptors come at two levels:
 `tolerance` drives tessellation, curvature sampling and edge matching — the same value used
 for the edge analyzer is a reasonable choice.
 
-**`ICamApiShapeFaceInfo`** — level 1: `Area`, `BoxMin`, `BoxMax`, `MinCurvatureRadius`,
-`MaxCurvatureRadius`, `LoopCount` (1 = simple face, ≥2 = face with holes), `SurfaceKind`;
-level 2: `CurvatureRatio` (≈1 when the face bends alike in both directions like a sphere or
-plane, ≈0 when one direction is straight like a cylinder or cone), `GetNormalizedInertia()`,
-`GetVector()`.
+**`ICamApiShapeFaceInfo`** — level 1: `Area` (on the tessellation at the build tolerance),
+`BoxMin`, `BoxMax`, `MinCurvatureRadius`, `MaxCurvatureRadius`, `LoopCount` (1 = simple face,
+≥2 = face with holes), `SurfaceKind`; level 2: `CurvatureRatio` (≈1 when the face bends alike in
+both directions like a sphere or plane, ≈0 when one direction is straight like a cylinder or
+cone), `GetNormalizedInertia(out moments)` (principal moments of the face area divided by the
+largest, ascending); feature vector: `VectorSchemaVersion`, `VectorSize`, `VectorValue[i]`.
 
 **`ICamApiShapeBodyInfo`** — level 1: `IsClosed`, `Volume`, `TotalArea`, `BoxMin`, `BoxMax`,
-`Centroid`, `FaceCount`, `GetFaceCountByKind(kind)`, `ConvexEdgeCount`, `ConcaveEdgeCount`,
-`SmoothEdgeCount`, `BoundaryEdgeCount`, `GetPrincipalInertia(...)`; level 2: `Sphericity`
-(exactly 1 for a ball), `GetNormalizedInertia()`, `GetDistanceHistogram()`, `GetVector()`.
+`Centroid` (volume-weighted for a closed shell, surface-area-weighted otherwise), `FaceCount`,
+`GetFaceCountByKind(kind)`, `ConvexEdgeCount`, `ConcaveEdgeCount`, `SmoothEdgeCount`,
+`BoundaryEdgeCount`, `GetPrincipalInertia(out moments, out axis1, out axis2, out axis3)`;
+level 2: `Sphericity` (exactly 1 for a ball), `GetNormalizedInertia(out moments)`,
+`DistanceHistogramBinCount` / `DistanceHistogramBin[i]` (the bins sum to 1); feature vector:
+`VectorSchemaVersion`, `VectorSize`, `VectorValue[i]`.
+
+The helpers turn the out-parameter and indexed members into plain calls:
+`GetNormalizedInertia()` returns the moments, `GetVector()` and `GetDistanceHistogram()` return
+`double[]`.
 
 ```csharp
 using var analyzerCom = ShapeAnalyzerHelper.GetSingleton();
@@ -646,7 +771,7 @@ int schema = bodyCom.VectorSchemaVersion();
 
 // Per-face descriptor
 using var faceInfoCom = analyzerCom.BuildFaceInfo(faceCom, 0.001);
-if (faceInfoCom.SurfaceKind() == TCamApiSurfaceKind.skCylinder)
+if (faceInfoCom.SurfaceKind() == TCamApiSurfaceKind.skCylindrical)
     Console.WriteLine($"cylinder R≈{faceInfoCom.MinCurvatureRadius():0.###}");
 ```
 
@@ -679,23 +804,34 @@ Each `ICamApiFace` owns one `ICamApiSurface`. The primary use is to obtain the N
 
 ```csharp
 using var surfaceCom = faceCom.Surface();
-using var nurbsCom = surfaceCom.InvokeAndWrap(s => s.GetNurbsForm());
+using var nurbsCom = surfaceCom.GetNurbsForm();   // SurfaceHelper
+
+int uDegree = nurbsCom.Degree(0);
+int uCount = nurbsCom.CPCount(0), vCount = nurbsCom.CPCount(1);
+for (int u = 0; u < uCount; u++)
+    for (int v = 0; v < vCount; v++)
+    {
+        TST3DPoint cp = nurbsCom.ControlPoint(u, v);
+        double w = nurbsCom.ControlWeight(u, v);
+    }
 ```
 
 ### ICamApiNurbsSurface
 
-A two-dimensional B-spline surface.
+The NURBS definition of a surface, taken from `ICamApiSurface.GetNurbsForm`. **Read-only:** the IDL declares the properties writable, but writing any of them is an error. The direction index is 0 for U and 1 for V; control points are in model coordinates; an index out of range is an error.
 
-| Property | Description |
-|---|---|
-| `Degree[i]` | Polynomial degree in direction i (0=U, 1=V) |
-| `IsClosed[i]` | Closed flag in direction i |
-| `IsRational` | Rational (NURBS) vs. non-rational (B-spline) |
-| `KnotCount[i]` | Number of knots in direction i |
-| `Knot[i][j]` | j-th knot in direction i |
-| `CPCount[i]` | Control point count in direction i |
-| `ControlPoint[i][j]` | Control point at (i,j) as `TST3DPoint` |
-| `ControlWeight[i][j]` | Weight at (i,j) (only meaningful when `IsRational = true`) |
+| IDL property | Helper (`NurbsSurfaceHelper`) | Description |
+|---|---|---|
+| `Degree[i]` | `Degree(direction)` | Polynomial degree in direction i |
+| `IsClosed[i]` | `IsClosed(direction)` | Closed flag in direction i |
+| `IsRational` | `IsRational()` | Rational (NURBS, weighted) vs. non-rational (B-spline) |
+| `KnotCount[i]` | `KnotCount(direction)` | Number of knots in direction i |
+| `Knot[i, j]` | `Knot(direction, index)` | Knot j (0..`KnotCount[i]`-1) in direction i |
+| `CPCount[i]` | `CPCount(direction)` | Control point count in direction i |
+| `ControlPoint[i, j]` | `ControlPoint(uIndex, vIndex)` | Control point (0,0)..(`CPCount[0]`-1, `CPCount[1]`-1) as `TST3DPoint` |
+| `ControlWeight[i, j]` | `ControlWeight(uIndex, vIndex)` | Weight of that control point; 1 for a plain B-spline |
+
+> **Direct access:** two-index properties are reached in C# as `get_Knot(i, j)`, `get_ControlPoint(i, j)`, `get_ControlWeight(i, j)`; one-index ones as `get_Degree(i)` etc.
 
 ---
 
@@ -703,24 +839,35 @@ A two-dimensional B-spline surface.
 
 ### ICamApiCurve
 
-A parametric 3D curve with knot-point access and arc-length operations.
+A parametric 3D curve with knot-point access and arc-length operations. Helper class: `CurveHelper` — note that the helpers drop the underscore of the `Get_*` methods.
 
-| Member | Description |
-|---|---|
-| `QntP` | Number of knot points |
-| `KnotPoint[i]` | i-th knot point (`TST3DPoint`) |
-| `TMin`, `TMax` | Parameter range |
-| `FullLen` | Total arc length |
-| `IsClosed` | Closed curve flag |
-| `Box` | Bounding box (`TST3DBox`) |
-| `Get_Point(t)` | Evaluate position at parameter `t` |
-| `Get_UnitTangent(t, isForward)` | Normalized tangent at `t` |
-| `Get_Len(t1, t2)` | Arc length between `t1` and `t2` |
-| `FindNearestPoint(p, t1, t2)` | Parameter of closest point on `[t1,t2]` to `p` |
-| `LenToParameter(len)` | Convert arc length to parameter |
-| `MakeStepByLen(t, step, out residual)` | Walk `step` distance from `t`; returns new parameter |
-| `SavePartToReceiver(receiver, t1, t2, tol)` | Discretise `[t1,t2]` into a polyline |
-| `Inverse()` | Reverse curve direction in-place |
+| IDL member | Helper | Description |
+|---|---|---|
+| `QntP` | `QntP()` | Number of knot points |
+| `KnotPoint[i]` | `KnotPoint(i)` | i-th knot point (`TST3DPoint`) |
+| `TMin`, `TMax` | `TMin()`, `TMax()` | Parameter range |
+| `FullLen` | `FullLen()` | Total arc length |
+| `IsClosed` | `IsClosed()` | Closed curve flag |
+| `Box` | `Box()` | Bounding box (`TST3DBox`) |
+| `Get_Point(t)` | `GetPoint(t)` | Evaluate position at parameter `t` |
+| `Get_UnitTangent(t, isForward)` | `GetUnitTangent(t, isForward)` | Normalized tangent at `t` |
+| `Get_Len(t1, t2)` | `GetLen(t1, t2)` | Arc length between `t1` and `t2` |
+| `FindNearestPoint(p, t1, t2)` | `FindNearestPoint(p, t1, t2)` | Parameter of closest point on `[t1,t2]` to `p` |
+| `LenToParameter(len)` | `LenToParameter(len)` | Convert arc length to parameter |
+| `MakeStepByLen(t, step, out residual, out status)` | — (raw only) | Move `step` (arc length) along the curve from `t`; returns the new parameter. `residual` is the distance left untraveled when the step runs past the end of the curve, 0 when the step was completed |
+| `SavePartToReceiver(receiver, t1, t2, tol)` | `SavePartToReceiver(receiverCom, t1, t2, tol)` | Discretise `[t1,t2]` into a polyline |
+| `Inverse()` | `Inverse()` | Reverse curve direction in-place |
+
+```csharp
+// MakeStepByLen has no helper
+double tNext = curveCom.Invoke(c =>
+{
+    var t = c.MakeStepByLen(c.TMin, 5.0, out var residual, out var status);
+    if (status.Code == TResultStatusCode.rsError)
+        throw new Exception(status.Description);
+    return t;
+});
+```
 
 #### Sampling a curve as a polyline
 
@@ -740,13 +887,21 @@ curveCom.Invoke(c => c.SavePartToReceiver(receiver, c.TMin, c.TMax, 0.01));
 
 #### NURBS form of a curve
 
+`GetNurbsForm()` lives on `ICamApiAbstractCurve` — the curve type returned by curve model items and by `ICamApiAbstractCurveList`. Query it from a curve wrapper; `AsInstanceOf` returns `null` when the object does not implement it:
+
 ```csharp
-using var nurbsCom = curveCom.InvokeAndWrap(c =>
-    ((ICamApiAbstractCurve)c).GetNurbsForm());
-// nurbsCom is ICamApiAbstractNurbsCurve
+using var abstractCurveCom = curveCom.AsInstanceOf<ICamApiAbstractCurve>();
+if (abstractCurveCom != null)
+{
+    using var nurbsCom = abstractCurveCom.InvokeAndWrap(c => c.GetNurbsForm());
+    // nurbsCom is ComWrapper<ICamApiAbstractNurbsCurve>
+    int degree = nurbsCom.Invoke(n => n.Degree);
+}
 ```
 
 ### ICamApiAbstractNurbsCurve
+
+No helper — read it through `Invoke`. Also returned by `ICamApiLoop.GetNurbsForm(needUVCurve)`.
 
 | Property | Description |
 |---|---|
@@ -759,19 +914,23 @@ using var nurbsCom = curveCom.InvokeAndWrap(c =>
 | `CP[i]` | i-th control point (`TST3DPoint`) |
 | `CW[i]` | i-th weight |
 
+### ICamApiAbstractCurveList
+
+`Count` and `Curve[i]` (`ICamApiAbstractCurve`) — returned by curves-array model items (`GetCurveList(lcs)`).
+
 ### ICamApiCurve5D
 
 An optional interface, also implemented by curve objects, that exposes 5-axis tool-axis information.
 
 ```csharp
-curveCom.Invoke(c =>
+using var curve5DCom = curveCom.AsInstanceOf<ICamApiCurve5D>();
+if (curve5DCom != null)
 {
-    if (c is ICamApiCurve5D curve5D)
-    {
-        var pt5D = curve5D.Get_Point5D(t); // TST5DPoint — position + tool axis
-    }
-});
+    var pt5D = curve5DCom.Get_Point5D(curve5DCom.TMin()); // TST5DPoint — position + tool axis
+}
 ```
+
+Helper class: `Curve5DHelper` — besides `Get_Point5D(t)` it repeats every `CurveHelper` method on a `ComWrapper<ICamApiCurve5D>` (they cast to `ICamApiCurve` and throw `InvalidOperationException` if the object is not one).
 
 ### ICamApiCurveArcsReceiver
 
@@ -779,8 +938,8 @@ An extended receiver that can accept arc segments in addition to line segments. 
 
 | Method | Description |
 |---|---|
-| `ArcTo3D(pc, ep, R)` | Arc from current point to `ep` with signed radius `R` (positive = CCW) |
-| `AddCircle(pc, R)` | Full 360-degree circle at center `pc` |
+| `ArcTo3D(pc, ep, R)` | Arc in the XY plane from the current point to `ep` around center `pc`; signed radius `R`: positive = counterclockwise, negative = clockwise |
+| `AddCircle(pc, R)` | Full 360-degree circle in the XY plane around `pc`; it starts and ends at the last given point. Signed radius as above |
 
 ---
 
@@ -794,7 +953,7 @@ A triangulated mesh obtained from `ICamApiFace.GetMesh(tol)` or `ICamApiFaceList
 | `GetTriangleCount()` | Total number of triangles |
 | `GetVertex(i)` | `TST3DPoint` for the i-th vertex |
 | `GetTriangle(i)` | `TST3IPoint` — three vertex indices for the i-th triangle |
-| `GetTriangleNormal(i)` | `TST3DPoint` — outward normal for the i-th triangle |
+| `GetTriangleNormal(i)` | `TST3DPoint` — normal of the i-th triangle |
 
 ```csharp
 using var meshCom = faceCom.GetMesh(0.05); // tolerance in model units
@@ -810,52 +969,58 @@ for (int i = 0; i < triCount; i++)
 }
 ```
 
-Helper class: `MeshHelper` in `CAMAPI.DotnetHelper`.
+Helper class: `MeshHelper` in `CAMAPI.DotnetHelper` (same method names).
+
+`ICamApiMeshList` is a plain list of meshes: `Count` and `Mesh[i]` (helper `MeshListHelper`: `Count()`, `Mesh(i)`).
 
 ---
 
 ## 11. ICamApiCoordinateSystem
 
-Coordinate systems appear in the geometry tree as nodes with `EntityType == etCS`. They can also be managed through a dedicated `ICamApiListCoordinateSystem`.
+Two things carry coordinate systems:
+
+- nodes of the geometry tree with `EntityType == etCS` — their entity implements `ICamApiCSGeometryEntity` with a read-only `Matrix` (§6);
+- the project's list of named coordinate systems, `ICamApiProject.CoordinateSystems` → `ICamApiListCoordinateSystem` (helper `projectCom.CoordinateSystems()`), whose items are `ICamApiCoordinateSystem`.
 
 ### ICamApiCoordinateSystem properties
 
-| Property | Type | Access | Description |
-|---|---|---|---|
-| `Name` | `string` | R | Unique name |
-| `Parent` | `ICamApiCoordinateSystem` | R | Parent CS (`null` = global) |
-| `Matrix` | `TST3DMatrix` | R/W | 4×4 matrix relative to global CS |
-| `Color` | `int` | R/W | Display color |
-
-```csharp
-using var csCom = ComWrapper.Create(csEntity.Matrix);
-var origin = csCom.Matrix().vT;   // translation part
-```
+| Property | Type | Access | Helper | Description |
+|---|---|---|---|---|
+| `Name` | `string` | R | `Name()` | Unique name |
+| `Parent` | `ICamApiCoordinateSystem` | R | `Parent()` | Parent CS (`null` = global) |
+| `Matrix` | `TST3DMatrix` | R/W | `Matrix()` / `SetMatrix(m)` | Matrix relative to the global CS. The axes must be of unit length, mutually perpendicular and right-handed within 2e-4 (axes rounded to four decimals pass) — they are then stored made exact; otherwise an error is reported and the matrix is not changed |
+| `Color` | `int` | R/W | `Color()` / `SetColor(v)` | Display color |
 
 ### ICamApiListCoordinateSystem
 
-Manages a collection of named coordinate systems. Typically obtained from the active project.
+Manages the collection of named coordinate systems of the project.
 
-| Method | Description |
+| Member (helper) | Description |
 |---|---|
-| `Count` | Number of CS in the list |
-| `CoordinateSystem[index]` | Access by zero-based index |
-| `Add(name, matrix, parentName)` | Add a new CS |
+| `Count()` | Number of CS in the list |
+| `CoordinateSystem(index)` | Access by zero-based index (IDL: indexed property `CoordinateSystem[Index]`) |
+| `Add(name, matrix, parentName)` | Add a new CS and return it. The matrix axes are checked as for `Matrix` above; a bad matrix is an error and no system is added |
 | `Remove(name)` | Remove a CS by name |
 | `GetByName(name)` | Find a CS by name |
-| `GetActive` | The currently active CS |
+| `GetActive()` | The active CS — only one CS of the list is active (IDL: read-only property `GetActive`) |
 | `SetActive(name)` | Make a CS active |
 
 ```csharp
-// listCsCom is ComWrapper<ICamApiListCoordinateSystem>
-listCsCom.Invoke(list =>
-{
-    list.Add("MyCS", matrix, "", out var status);
-    list.SetActive("MyCS", out status);
-});
+using var listCsCom = projectCom.CoordinateSystems();
+
+var matrix = MatrixHelper.Identity();
+matrix.vT = new TST3DPoint { X = 0, Y = 0, Z = 50 };
+using (var csCom = listCsCom.Add("MyCS", matrix, ""))   // throws on error
+    Console.WriteLine(csCom.Name());
+listCsCom.SetActive("MyCS");
+
+using var activeCom = listCsCom.GetActive();
+var origin = activeCom.Matrix().vT;   // translation part
 ```
 
-Helper class: `CoordinateSystemHelper` in `CAMAPI.DotnetHelper`.
+Helper classes: `CoordinateSystemHelper` and `ListCoordinateSystemHelper` in `CAMAPI.DotnetHelper`.
+
+See full example: [`Geometry/ExtensionUtilityLCSCreatorNet/project/main/ExtensionLCSCreator.cs`](../../Geometry/ExtensionUtilityLCSCreatorNet/project/main/ExtensionLCSCreator.cs)
 
 ---
 
@@ -865,24 +1030,24 @@ The importer is obtained from the active project or from `ICAMAPIGeomLibrary.Cre
 
 ```csharp
 // Obtain from project (most common in extensions)
-using var importerCom = activeProjectCom.InvokeAndWrap(p => p.GeomImporter);
+using var importerCom = projectCom.GeomImporter();
 ```
 
 ### ICAMAPIGeometryImporter members
 
-| Member | Description |
+| Member (helper) | Description |
 |---|---|
-| `GeometryModel` | R/W — the target `ICAMAPIGeometryModel` |
-| `ImportFile(filePath, targetFolder, showDialog)` | Import; `targetFolder=""` → current folder; `showDialog=true` → shows import options UI |
+| `GeometryModel()` / `SetGeometryModel(modelCom)` | R/W — the target `ICAMAPIGeometryModel` |
+| `ImportFileAsNode(filePath, targetFolder, showDialog)` | Import the file into the `targetFolder` folder and return the node of the imported file. `targetFolder = ""` → the current folder. `showDialog = true` shows the import file window; otherwise errors come back in the status (the helper throws) instead of message boxes. Importing a file into its own node again refreshes that node, as in CAM, so the same node is returned. In a windowed CAM call `RefreshGeomModelView()` on the main form ([ui.md](ui.md)) afterwards to show the result |
+| `ImportDxfAsDrawing(dxfFilePath, targetFolderCom = null)` | Import a DXF file as a new SCAD drawing (below) |
+| `ImportFile(filePath, targetFolder, showDialog)` | **Deprecated** — use `ImportFileAsNode`, it returns the imported node. The helper is marked `[Obsolete]` |
 
 ### Basic import
 
 ```csharp
-using var importerCom = activeProjectCom.InvokeAndWrap(p => p.GeomImporter);
-importerCom.ImportFile(@"C:\models\part.igs", "", false);
-
-// After import, the imported root node is available via ActiveNode
-var importedName = modelCom.Invoke(m => m.ActiveNode.FullName);
+using var importerCom = projectCom.GeomImporter();
+using var importedCom = importerCom.ImportFileAsNode(@"C:\models\part.igs", "", false);
+Console.WriteLine(importedCom.FullName());
 ```
 
 ### Import with dialog
@@ -890,28 +1055,41 @@ var importedName = modelCom.Invoke(m => m.ActiveNode.FullName);
 Pass `showDialog: true` to let the user configure format-specific options:
 
 ```csharp
-importerCom.ImportFile(filePath, "", showDialog: true);
+using var importedCom = importerCom.ImportFileAsNode(filePath, "", showDialog: true);
 ```
 
-### Using GeomImporterHelper
+### Importing into another model
 
 ```csharp
 // Set a different target model (standalone usage)
 importerCom.SetGeometryModel(anotherModelCom);
-importerCom.ImportFile(filePath, "SubFolder", false);
+using var importedCom = importerCom.ImportFileAsNode(filePath, "SubFolder", false);
+```
+
+### DXF as a SCAD drawing
+
+`ImportDxfAsDrawing` imports a DXF file as a new SCAD drawing, the same way the Import button of the geometry panel does: dimensions, annotations, hatches, texts, blocks and the sheet frame stay in the drawing, lines are joined into contours, and only the main part line goes to machining. The drawing goes into the target folder (null means the model root) and is named after the file, with a number when the name is taken. File units are converted to the project's units. No dialogs; the active node, the selection and the active drawing stay. It returns the drawing node — `AsScadModel` gives its SCAD model ([SCAD drawings](#scad-drawings)).
+
+Error, nothing created, when the file is missing or has no geometry SCAD can import, SCAD is not loaded, the license has no DXF import, or the target folder is not a folder of this model or lies inside a CAD model or a drawing.
+
+```csharp
+// Place the drawing where the Import button would: GetDrawingFolder of the active node
+using var activeCom = modelCom.ActiveNode();
+using var folderCom = activeCom.IsNull ? null : activeCom.GetDrawingFolder();
+using var drawingNodeCom = importerCom.ImportDxfAsDrawing(@"C:\drawings\plate.dxf", folderCom);
 ```
 
 Helper class: `GeometryImporterHelper` in `CAMAPI.DotnetHelper`.
 
-See full example: `Geometry/ExtensionUtilityGeometryImporterNet/project/main/ExtensionGeometryImporter.cs`
+See full example: [`Geometry/ExtensionUtilityGeometryImporterNet/project/main/ExtensionGeometryImporter.cs`](../../Geometry/ExtensionUtilityGeometryImporterNet/project/main/ExtensionGeometryImporter.cs) (it still calls the deprecated `ImportFile`)
 
-> **Direct access (IDL):** `ImportFile` returns a `TResultStatus` by value. The helper throws on `rsError`.
+> **Direct access (IDL):** `ImportFile` returns a `TResultStatus` by value; `ImportFileAsNode` and `ImportDxfAsDrawing` take an `[out] TResultStatus*`. The helpers throw on `rsError`.
 
 ---
 
 ## 13. ICamApiGeomPicker — interactive picking
 
-The geometry picker shows a modal dialog that lets the user select nodes from the geometry tree. Results are delivered asynchronously via a callback.
+The geometry picker shows a dialog that lets the user select nodes from the geometry tree. `Show()` returns at once; the result is delivered through the `OnClose` callback.
 
 The picker is created as a system extension (not through `ICAMAPIGeomLibrary`):
 
@@ -924,13 +1102,16 @@ using var geomPickerCom = SystemExtensionFactory.CreateExtension<ICamApiGeomPick
 
 | Member | Description |
 |---|---|
-| `AvailableEntityTypes` | Bitmask of `TGeometryEntityTypeFlag` values indicating which entity types the user may select |
-| `OnClose` | An `ICamApiGeomPickerOnClose` callback implementation |
+| `AvailableEntityTypes` | R/W — entity types the picker may return: a bitmask of `TGeometryEntityTypeFlag` values (type `SetOfTCAMAPIGeometryEntityType`, a `ushort` in .NET) |
+| `OnClose` | R/W — an `ICamApiGeomPickerOnClose` callback implementation, called when the user closes the window |
 | `Show()` | Display the picker dialog (non-blocking; result arrives via callback) |
 | `Title` | R/W — window title of the dialog; empty string keeps the default |
 | `ButtonCount` | Number of customizable buttons |
-| `ButtonType[i]` | Role of the button at index i — `TCamApiGeomPickerButton` (`gpbOk`, `gpbCancel`, `gpbClear`, `gpbDelete`) |
-| `ButtonCaption[i]`, `ButtonVisible[i]`, `ButtonEnabled[i]`, `ButtonHint[i]` | R/W per-button caption / visibility / enabled state / tooltip |
+| `ButtonType[i]` | R — role of the button at index i — `TCamApiGeomPickerButton` |
+| `ButtonCaption[i]`, `ButtonHint[i]` | R/W per-button caption / tooltip; empty string keeps the default |
+| `ButtonVisible[i]`, `ButtonEnabled[i]` | R/W per-button visibility / enabled state; default `true` |
+
+`TCamApiGeomPickerButton` values: `gpbOk` = 0 (confirm, Ok), `gpbCancel` = 1 (cancel, Close), `gpbClear` = 2 (clear the list), `gpbDelete` = 3 (delete an item).
 
 #### Customizing the dialog
 
@@ -943,7 +1124,7 @@ geomPickerCom.SetButtonVisible(TCamApiGeomPickerButton.gpbClear, false);
 geomPickerCom.SetButtonHint(TCamApiGeomPickerButton.gpbDelete, "Remove from list");
 ```
 
-Helper: `GeomPickerHelper` — `Title`/`SetTitle`, `ButtonCount`, `ButtonType`, `FindButton`, and `Set{Caption,Visible,Enabled,Hint}` overloads keyed by index or by `TCamApiGeomPickerButton`.
+Helper: `GeomPickerHelper` — `Title`/`SetTitle`, `ButtonCount`, `ButtonType(i)`, `FindButton(type)` (index, or -1 when there is no such button), getters `ButtonCaption(i)` / `ButtonVisible(i)` / `ButtonEnabled(i)` / `ButtonHint(i)`, and `SetButton{Caption,Visible,Enabled,Hint}` overloads keyed by index or by `TCamApiGeomPickerButton` (the by-role overloads do nothing when the button is not found). `AvailableEntityTypes`, `OnClose` and `Show()` have no helper — set them inside `Invoke`, as below.
 
 ### ICamApiGeomPickerOnClose
 
@@ -986,7 +1167,7 @@ geomPickerCom.Invoke(picker =>
 // until OnConfirm or OnCancel has been called.
 ```
 
-See full example: `Geometry/ExtensionUtilityGeometryPickerNet/project/main/ExtensionGeometryPicker.cs`
+See full example: [`Geometry/ExtensionUtilityGeometryPickerNet/project/main/ExtensionGeometryPicker.cs`](../../Geometry/ExtensionUtilityGeometryPickerNet/project/main/ExtensionGeometryPicker.cs)
 
 > Note: because `Show()` is non-blocking, the hosting extension must implement `IExtensionLazyUnloadable` and set `CanUnload = true` only inside the callback.
 
@@ -998,7 +1179,7 @@ This extension point lets an extension add items to the right-click context menu
 
 ### Registration
 
-Implement `IExtensionGeomModelNodePopup` in your extension class:
+Implement `IExtensionGeomModelNodePopup` in your extension class (namespace `CAMAPI.GeometryModelForm`) and register it under the `geom_model_node_popup` entry point — see [extension-entry-points.md](../general/extension-entry-points.md) and the example's `NodeFullNameAlert.settings.json`:
 
 ```csharp
 public class MyPopupExtension : IExtension, IExtensionGeomModelNodePopup
@@ -1012,7 +1193,7 @@ public class MyPopupExtension : IExtension, IExtensionGeomModelNodePopup
         context.NodePopup.AddItem(
             "MyAction",          // unique identifier
             "Do something",      // visible caption (empty string = separator)
-            enabled: true,
+            true,                // enabled
             new MyOnClicked(),
             out resultStatus);
     }
@@ -1023,20 +1204,33 @@ public class MyPopupExtension : IExtension, IExtensionGeomModelNodePopup
 
 | Property | Description |
 |---|---|
-| `SelectedNode` | The node that was right-clicked |
-| `ActiveProject` | The currently active project |
+| `SelectedNode` | The selected node in the geometry tree (`ICAMAPIGeometryTreeNode`) |
+| `ActiveProject` | The currently active project (`ICamApiProject`) |
 | `NodePopup` | The `ICamApiGeomModelNodePopup` to add items to |
 
 ### ICamApiGeomModelNodePopup
 
+All methods carry an `out TResultStatus`.
+
 | Method | Description |
 |---|---|
-| `AddItem(name, caption, enabled, onClicked)` | Add a menu item |
-| `GetItems()` | Returns `IListString` of item names in order |
-| `GetItem(name)` | Find an existing item by name |
+| `AddItem(name, caption, enabled, onClicked)` | Add a visible menu item; an empty caption adds a separator |
+| `GetItems()` | Returns `IListString` of item names in their original order |
+| `GetItem(name)` | Find an existing item by its unique name → `ICamApiGeomModelNodePopupItem`; `null` if not found |
 | `Clear()` | Remove all items |
 
+### ICamApiGeomModelNodePopupItem
+
+| Property | Access | Description |
+|---|---|---|
+| `Name` | R | Unique name of the item (for identification) |
+| `Caption` | R | Caption of the item (empty string = separator) |
+| `Enabled` | R | Whether the item is enabled (a disabled item can still be visible) |
+| `OnClicked` | R/W | The `ICamApiGeomModelNodePopupItemOnClicked` handler |
+
 ### Handling a click
+
+`OnItemClicked` receives an `IExtensionGeomModelNodePopupItemOnClickedContext` with `SelectedNode`, `ActiveProject` and `PopupItem` (the clicked `ICamApiGeomModelNodePopupItem` — use its `Name` when one handler serves several items).
 
 ```csharp
 public class MyOnClicked : ICamApiGeomModelNodePopupItemOnClicked
@@ -1052,7 +1246,7 @@ public class MyOnClicked : ICamApiGeomModelNodePopupItemOnClicked
 }
 ```
 
-See full example: `GeometryModelNodePopup/NodeFullNameAlert/project/main/`
+See full example: [`GeometryModelNodePopup/NodeFullNameAlert/project/main/`](../../GeometryModelNodePopup/NodeFullNameAlert/project/main/)
 
 ---
 
@@ -1071,18 +1265,31 @@ Extracts the generatrix (profile) curve from a geometry node representing a turn
 | `TurnAxis` | `TST5DPoint` | Rotation axis (position + direction) |
 | `NeedCloseToAxis` | `bool` | Whether to extend the profile to the rotation axis |
 
+### Methods
+
+| Method | Description |
+|---|---|
+| `MakeGeneratrixForNode(node, out status)` | Make the turn generatrix for a geometry node; the curves go to `Receiver` |
+
 ### Usage
+
+No helper beyond `geomLibCom.CreateTurnGeneratrixExtractor()` — set the properties and call the method through `Invoke`:
 
 ```csharp
 using var extractorCom = geomLibCom.CreateTurnGeneratrixExtractor();
 extractorCom.Invoke(e =>
 {
     e.Tolerance = 0.01;
-    e.TurnAxis = myAxis;
-    e.Receiver = myReceiver;
+    e.TurnAxis = myAxis;          // TST5DPoint
+    e.Receiver = myReceiver;      // your ICamApiAbstractCurveReceiver
 });
 geomNodeCom.Invoke(node =>
-    extractorCom.Invoke(e => e.MakeGeneratrixForNode(node, out var status)));
+    extractorCom.Invoke(e =>
+    {
+        e.MakeGeneratrixForNode(node, out var status);
+        if (status.Code == TResultStatusCode.rsError)
+            throw new Exception(status.Description);
+    }));
 ```
 
 ---
@@ -1091,23 +1298,34 @@ geomNodeCom.Invoke(node =>
 
 ### ICamApiFacesToTriangulatedFilesConverter
 
-Converts a `ICamApiFaceList` to STL or OSD without requiring node selection. Obtained from `ICAMAPIGeomLibrary.CreateFacesToTriangulatedFilesConverter()`.
+Converts a `ICamApiFaceList` to STL or OSD without requiring node selection. Obtained from `ICAMAPIGeomLibrary.CreateFacesToTriangulatedFilesConverter()` (standalone).
 
-| Member | Description |
+| Member (helper) | Description |
 |---|---|
-| `Tolerance` | Chord tolerance for tessellation |
-| `Color` | Color to embed in output file |
-| `SaveFacesToSTL(faces, fileName)` | Write faces to STL |
-| `SaveFacesToOSD(faces, fileName)` | Write faces to OSD |
+| `Tolerance()` / `SetTolerance(v)` | Chord tolerance for tessellation |
+| `Color()` / `SetColor(v)` | Color to embed in output file |
+| `SaveFacesToSTL(facesCom, fileName)` | Write faces to STL (throws on error) |
+| `SaveFacesToOSD(facesCom, fileName)` | Write faces to OSD (throws on error) |
+
+Helper class: `FacesToTriangulatedFilesConverterHelper`.
 
 ```csharp
 using var converterCom = geomLibCom.InvokeAndWrap(lib =>
     lib.CreateFacesToTriangulatedFilesConverter());
 
-converterCom.Invoke(c => c.Tolerance = 0.05);
-faceListCom.Invoke(list =>
-    converterCom.Invoke(c => c.SaveFacesToSTL(list, @"C:\out\part.stl", out var status)));
+converterCom.SetTolerance(0.05);
+converterCom.SaveFacesToSTL(faceListCom, @"C:\out\part.stl");
 ```
+
+Inside an extension, the export example creates the converter through the class factory singleton (`ICamApiClassFactory`, namespace `CAMAPI.ResultStatus`):
+
+```csharp
+using var classFactoryCom = SystemExtensionFactory.GetSingletonExtension<ICamApiClassFactory>("Extension.Global.ClassFactory");
+using var converterCom = classFactoryCom.InvokeAndWrap(factory =>
+    factory.CreateObjectOfClass("TFacesToTriangulatedFilesConverter") as ICamApiFacesToTriangulatedFilesConverter);
+```
+
+See full example: [`Project/ExtensionUtilityExportInformationNet/project/main/ExtensionUtilityExportInformation.cs`](../../Project/ExtensionUtilityExportInformationNet/project/main/ExtensionUtilityExportInformation.cs)
 
 ---
 
@@ -1125,12 +1343,12 @@ faceListCom.Invoke(list =>
 | 5 | `etVertex` | — |
 | 6 | `etEdge` | — |
 | 7 | `etCS` | `ICamApiCSGeometryEntity` (matrix only) |
-| 8 | `etPmi` | — (PMI annotation) |
-| 9 | `etView` | — (saved view) |
+| 8 | `etPmi` | `ICamApiPmiGeometryEntity` — PMI annotation or thread of an imported model |
+| 9 | `etView` | — (view) |
 
 ### TGeometryEntityTypeFlag bitmask
 
-Used in `ICamApiGeomPicker.AvailableEntityTypes`:
+Used in `ICamApiGeomPicker.AvailableEntityTypes` (type `SetOfTCAMAPIGeometryEntityType`, a WORD — cast the combined flags to `ushort`):
 
 | Flag | Value | Meaning |
 |---|---|---|
@@ -1149,18 +1367,20 @@ Used in `ICamApiGeomPicker.AvailableEntityTypes`:
 
 ## 18. ICamApiGeometryModelSketcher — creating primitives
 
-The sketcher creates simple geometry (points, lines, polylines, splines) in the **Job**
-geometry sub-tree — the same content a user would draw by hand. It is not a separate object:
-the geometry model itself implements `ICamApiGeometryModelSketcher`, so obtain it by
-QueryInterface from the model wrapper.
+The sketcher creates simple geometry (points, lines, normal lines, polylines, splines, planar
+curves of lines and arcs) in the **Job** geometry sub-tree — the same content a user would draw
+by hand with the Point / Line / Normal / Polyline / Spline buttons of the model-window sketch
+toolbar. It is not a separate object: the geometry model itself implements
+`ICamApiGeometryModelSketcher`, so obtain it by QueryInterface from the model wrapper.
 
 ```csharp
-using var modelCom = new ComWrapper<ICAMAPIGeometryModel>(activeProject.CAMAPIGeomModel);
+using var modelCom = projectCom.CAMAPIGeomModel();
 using var sketcherCom = modelCom.InvokeAndWrap(m => m as ICamApiGeometryModelSketcher);
 ```
 
-Helper class: `GeometryModelSketcherHelper`. Every method returns the created
-`ICAMAPIGeometryTreeNode` (dispose it) and throws on engine error.
+Helper class: `GeometryModelSketcherHelper`. `AddPoint` / `AddLine` / `AddNormalLine` return the
+created `ICAMAPIGeometryTreeNode` (dispose it); the `Start*` methods return a builder whose
+`Finish()` returns the node. All of them throw on engine error.
 
 | Helper method | Creates |
 |---|---|
@@ -1168,7 +1388,8 @@ Helper class: `GeometryModelSketcherHelper`. Every method returns the created
 | `AddLine(p1, p2)` | A line segment between two `TST3DPoint` |
 | `AddNormalLine(origin, endPoint)` | A "normal line" anchored at `origin`, ending at `endPoint` |
 | `StartPolyline()` | Begins a polyline — returns an `ICamApiSpatialCurveBuilder` |
-| `StartSpline()` | Begins a smooth spline — returns an `ICamApiSpatialCurveBuilder` |
+| `StartSpline()` | Begins a smooth spline through the knots — returns an `ICamApiSpatialCurveBuilder` |
+| `StartPlanarCurve(startPoint, lcs)` | Begins a planar curve of lines and arcs — returns an `ICamApiPlanarCurveBuilder` (below). Always takes its CS explicitly; `TargetCS` is ignored |
 
 ### Sketching in a local coordinate system
 
@@ -1216,8 +1437,8 @@ curve into the tree and receive its node. Helper class: `SpatialCurveBuilderHelp
 
 | Helper method | Description |
 |---|---|
-| `AddKnot(p)` | Append a knot `TST3DPoint` (throws on error) |
-| `Finish()` | Commit accumulated knots; returns the new node. The builder is exhausted afterwards |
+| `AddKnot(p)` | Append a knot `TST3DPoint` (throws on error). At least one knot is required before `Finish` |
+| `Finish()` | Commit accumulated knots; returns the new node. The builder is exhausted afterwards — further calls return an error |
 | `TryAddKnot(p, out status)` / `TryFinish(out status)` | Non-throwing variants exposing the raw `TResultStatus` |
 
 ```csharp
@@ -1235,6 +1456,36 @@ builderCom.AddKnot(new TST3DPoint { X = 0,  Y = 0,  Z = 0 });
 builderCom.AddKnot(new TST3DPoint { X = 50, Y = 0,  Z = 0 });
 builderCom.AddKnot(new TST3DPoint { X = 50, Y = 50, Z = 0 });
 using var polylineNodeCom = builderCom.Finish();
+```
+
+### Lines and arcs in a plane — ICamApiPlanarCurveBuilder
+
+`StartPlanarCurve(startPoint, lcs)` begins a planar curve at `startPoint`, given in `lcs`; the
+curve lies in the XY plane of `lcs` at the Z of `startPoint`. Pass `MatrixHelper.Identity()` for
+Global coordinates (a second overload takes a `ComWrapper<ICamApiCoordinateSystem>`). The axes of
+`lcs` must be of unit length, mutually perpendicular and right-handed within 2e-4, otherwise an
+error is reported. Segment points are `TST2DPoint` X/Y in that plane, and every segment starts
+where the previous one ends. Points closer than ten increments of the project precision count as
+one point. `Finish()` commits the whole curve to the Job geometry sub-tree as one node; the curve
+is closed when its last segment ends at the start point. Helper class: `PlanarCurveBuilderHelper`.
+
+| Helper method | Description |
+|---|---|
+| `LineTo(endPoint)` | Line segment from the current point to `endPoint`, which must differ from the current point |
+| `ArcTo(endPoint, center, counterClockwise)` | Circular arc from the current point to `endPoint` around `center`, counterclockwise around Z of the builder CS when `counterClockwise` is true. The radius is the distance from `center` to the current point; `endPoint` must lie on that circle and differ from the current point |
+| `AddCircle(center, counterClockwise)` | Full circle around `center` from the current point back to it |
+| `Finish()` | Commit the segments (at least one is required); returns the new node. The builder is exhausted afterwards — further calls return an error |
+| `TryLineTo`, `TryArcTo`, `TryAddCircle`, `TryFinish` | Non-throwing variants with an extra `out TResultStatus` |
+
+```csharp
+// A 40 x 20 slot with round ends, in the global XY plane at Z = 0
+using var slotBuilderCom = sketcherCom.StartPlanarCurve(
+    new TST3DPoint { X = 0, Y = 0, Z = 0 }, MatrixHelper.Identity());
+slotBuilderCom.LineTo(new TST2DPoint { X = 40, Y = 0 });
+slotBuilderCom.ArcTo(new TST2DPoint { X = 40, Y = 20 }, new TST2DPoint { X = 40, Y = 10 }, true);
+slotBuilderCom.LineTo(new TST2DPoint { X = 0, Y = 20 });
+slotBuilderCom.ArcTo(new TST2DPoint { X = 0, Y = 0 }, new TST2DPoint { X = 0, Y = 10 }, true);
+using var slotNodeCom = slotBuilderCom.Finish();   // closed: ends at the start point
 ```
 
 ---
@@ -1281,3 +1532,192 @@ TST3DPoint[] snapped = snapperCom.FindNearestOnFaces(facesCom, pointsCom, tolera
 > **Direct access (IDL):** `ICamApiPointSnapper`, `ICamApiFaceListBuilder`, and
 > `ICamApiPoint3DList` live in `CAMAPI.TechSolvers`. `FindNearestOnFaces` carries an
 > `out TResultStatus` that the helper checks for you.
+
+---
+
+## 20. ICamApiNesting — nesting of flat parts
+
+The nesting of a geometry tree node — the same thing the nesting window edits and runs. Its parts
+are closed contours (with their holes) taken from the curves of a source node; copies of them are
+laid out on sheets. The result is saved with the project.
+
+```
+ICAMAPIGeometryModel.CreateNesting(sourceNode) → nesting node
+  └─ node.AsNesting() → ICamApiNesting
+       ├─ GetSheet(i) / AddSheet()   → ICamApiNestingSheet
+       ├─ GetPart(i)                 → ICamApiNestingPart
+       ├─ GetPlacement(i)            → ICamApiNestingPlacement   (a placed copy)
+       └─ GetIgnoredContour(i)       → ICamApiNestingIgnoredContour
+```
+
+- **`CreateNesting(sourceNode)`** works as the nesting button: the parts are the curves of the
+  source node and of the nodes under it. The new nesting node goes inside the source node and the
+  active node stays; nothing is run yet. A contour the nesting cannot read is skipped — the status
+  stays `rsSuccess` and its `Description` says so; `GetIgnoredContour` lists such contours.
+- **`AsNesting()`** returns the nesting of a nesting node (made by the nesting window or by
+  `CreateNesting`); a null wrapper for any other node.
+- Changes go to the node at once; the result curves under the node are rebuilt after a run and
+  after a change that drops results or sheets.
+- **While the nesting window is open, every change and run is an error.** While a run is in
+  progress, every call to any nesting and to the objects taken from it is an error except
+  `CancelRun`, `IsRunning` and `RunProgress`.
+- A sheet, part, placement or ignored contour object is valid until the nesting is changed by
+  anything but that object; then every call on it is an error — take it again.
+
+Helper class: `NestingHelper` — `modelCom.CreateNesting(sourceNodeCom)`, `nodeCom.AsNesting()`,
+and on the nesting `GetSheet(i)`, `AddSheet()`, `RemoveSheet(i)`, `GetPart(i)`,
+`GetIgnoredContour(i)`, `Run(autoAddSheets)`, `RunSheet(sheetIndex, keepPlaced, autoAddSheets)`,
+`CancelRun()`, `GetPlacement(i)`, all throwing on error. Properties have no helpers — read and set
+them inside `Invoke`.
+
+### ICamApiNesting
+
+| Member | Access | Description |
+|---|---|---|
+| `Quality` | R/W | `TCamApiNestingQuality` — the Quality row of the nesting window |
+| `CopiesMultiplier` | R/W | Every part requests its `Quantity` times this, not less than 1 |
+| `MakeSheetProfile` | R/W | Add the profile of each sheet to the result curves |
+| `CombineParts` | R/W | Combine the contours lying inside each other into parts with holes |
+| `Rotation` | R/W | `TCamApiNestingRotation` — the Rotation row of the nesting window |
+| `MirrorParts` | R/W | Allow mirrored copies of the parts |
+| `PartsInHoles` | R/W | Allow parts in the holes of other parts |
+| `Material` | R/W | Material of the sheets, one name for the whole nesting; the nesting itself does not read it |
+| `Thickness` | R/W | Thickness of the sheets, project units: setting it sets every sheet; -1 when the sheets differ |
+| `SheetCount`, `GetSheet(i)` | R | Sheets |
+| `AddSheet()` | | Add a sheet of the last sheet's size |
+| `RemoveSheet(i)` | | Remove a sheet; its copies go back to the unnested ones. The last sheet is not removed |
+| `PartCount`, `GetPart(i)` | R | Parts |
+| `IgnoredContourCount`, `GetIgnoredContour(i)` | R | Contours left out of the parts |
+| `PlacementCount`, `GetPlacement(i)` | R | Placed copies on all sheets |
+| `AllPartsFit` | R | Every requested copy is placed |
+| `UnnestedCopyCount` | R | Number of requested copies not placed |
+| `Run(autoAddSheets)` | | Run the nesting, the same as the Run button: every sheet from scratch with the whole order; pinned copies stay. With `autoAddSheets` new sheets take what is left, and empty sheets are removed |
+| `RunSheet(sheetIndex, keepPlaced, autoAddSheets)` | | Run one sheet: "Re-run sheet", or with `keepPlaced` "Nest the rest" (the copies on the sheet stay, the unnested ones are added). With `autoAddSheets` empty sheets are removed afterwards. Runs as `Run` does |
+| `CancelRun()` | | Stop the running run from another thread; the sheets keep what was laid out |
+| `IsRunning` | R | A run is in progress |
+| `RunProgress` | R | Progress of the step being calculated, 0..1. A run over several sheets starts it anew on each sheet and, at the qualities with a strip pass after the sheets, on that pass; between steps it holds the last value. 0 when no run is in progress |
+
+> **Threading of `Run` / `RunSheet`:** the call returns when the run is over. It calculates in the
+> calling thread on a copy and puts the result on the node in the **main thread**. Call it from a
+> background thread to keep CAM responsive, and **do not block the main thread waiting for that
+> thread, or the run never ends.** A failed run, or one whose nesting was changed or removed
+> meanwhile, leaves the node as it was and returns an error.
+
+`TCamApiNestingQuality`: `nqFastest` = 0, `nqBalanced` = 1, `nqHigh` = 2 (the sheets are compacted
+all together after they are laid out), `nqMaximum` = 3 (the longest run).
+
+`TCamApiNestingRotation`: `nrOff` = 0 (parts are not rotated), `nrStep90` = 1, `nrStep180` = 2,
+`nrStep45` = 3, `nrFree` = 4 (any angle).
+
+### ICamApiNestingSheet
+
+Changing the size, the margin or the gap drops the sheet's result and its pinned copies; a refused
+value is an error. All lengths are in project units.
+
+| Property | Access | Description |
+|---|---|---|
+| `Index` | R | Index of the sheet in the nesting |
+| `Length`, `Width` | R/W | Sheet size |
+| `Height` | R/W | Thickness of the sheet |
+| `Margin` | R/W | Margin from the sheet edge |
+| `TechGap` | R/W | Technological gap between parts |
+| `HasResult` | R | The sheet has been run and holds its result |
+| `MaterialUse` | R | Material use of the used strip of the sheet, a fraction |
+| `OverallUse` | R | Material use of the whole usable sheet, a fraction; -1 when unknown |
+| `UsedLength` | R | Length of the used strip of the sheet |
+| `Seconds` | R | Duration of the sheet's run, seconds |
+| `RemnantArea` | R | Area of the largest empty rectangle of the sheet, square project units |
+| `PlacedCount` | R | Number of copies placed on the sheet |
+
+### ICamApiNestingPart
+
+| Property | Access | Description |
+|---|---|---|
+| `Index` | R | Index of the part in the nesting |
+| `Caption` | R | Name of the part |
+| `Quantity` | R/W | The part's own number of copies; 0 leaves the part out of the nesting |
+| `RequestedQuantity` | R | Copies requested: `Quantity` times the copies multiplier of the nesting |
+| `PlacedQuantity` | R | Copies placed on all sheets |
+| `UnnestedQuantity` | R | Copies requested but not placed |
+| `Id` | R | `long` id of the part, saved with the project: it stays when the contours of the parts are edited and is given anew when the parts are formed anew, as by `CombineParts` |
+
+### ICamApiNestingPlacement
+
+A placed copy: the part turned by `AngleDeg`, mirrored when `Mirrored`, and moved to (`X`, `Y`) in
+the sheet's coordinates.
+
+| Property | Access | Description |
+|---|---|---|
+| `PartIndex` | R | Index of the placed part |
+| `SheetIndex` | R | Index of the sheet the copy lies on |
+| `X`, `Y` | R | Position of the copy on the sheet, project units |
+| `AngleDeg` | R | Rotation of the copy, degrees |
+| `Mirrored` | R | The copy is mirrored |
+| `Manual` | R/W | Pin: every run of the sheet keeps the copy where it is and nests the others around it |
+| `PartId` | R | `ICamApiNestingPart.Id` of the placed part |
+
+### ICamApiNestingIgnoredContour
+
+`Caption` (name of the contour), `Reason` (why it was left out), `Closed` (the contour is closed).
+Valid until the nesting is changed.
+
+### Example
+
+```csharp
+using var modelCom = projectCom.CAMAPIGeomModel();
+using var sourceCom = modelCom.FindByFullName(contoursFolderFullName);
+using var nestingNodeCom = modelCom.CreateNesting(sourceCom);
+using var nestingCom = nestingNodeCom.AsNesting();
+
+nestingCom.Invoke(n =>
+{
+    n.Quality = TCamApiNestingQuality.nqBalanced;
+    n.Rotation = TCamApiNestingRotation.nrStep90;
+    n.CopiesMultiplier = 2;
+});
+using (var sheetCom = nestingCom.GetSheet(0))
+    sheetCom.Invoke(s => { s.Length = 2000; s.Width = 1000; s.Margin = 10; s.TechGap = 5; });
+
+// On a background thread — never on the main thread, and never block the main thread on it
+nestingCom.Run(autoAddSheets: true);
+
+int placedCount = nestingCom.Invoke(n => n.PlacementCount);
+for (int i = 0; i < placedCount; i++)
+{
+    using var placementCom = nestingCom.GetPlacement(i);
+    var (sheet, x, y, angle) = placementCom.Invoke(p => (p.SheetIndex, p.X, p.Y, p.AngleDeg));
+}
+```
+
+---
+
+## 21. ICAMAPIGeometryObjectsVO — node under the mouse
+
+One visual object draws the whole geometry model of the project, so the face, curve or point
+under the mouse is not a visual object of its own — it is the **highlighted node** of that object.
+`ICAMAPIGeometryObjectsVO` is the geometry aspect of a visual object: query it from an
+`ICamApiVisualObject` (for example `ICamApiViewManager.HighlightedObject`); other visual objects
+do not implement it.
+
+| Member | Description |
+|---|---|
+| `HighlightedNode` | Node of the geometry tree highlighted under the mouse, or `null` when none is |
+
+Helpers (`ViewManagerHelper`): `visualObjectCom.AsGeometryObjects()` (`null` when the object does
+not draw the geometry model) and `geometryObjectsCom.HighlightedNode()`. Viewports and the view
+manager: [ui.md](ui.md).
+
+```csharp
+// appCom is a ComWrapper<ICamApiApplication>
+using var mainFormCom = appCom.MainForm();
+using var viewPortCom = mainFormCom.MainViewPort();
+using var managerCom = viewPortCom.GetViewManager();
+using var objectCom = managerCom.HighlightedObject();
+using var geometryObjectsCom = objectCom.IsNull ? null : objectCom.AsGeometryObjects();
+if (geometryObjectsCom != null)
+{
+    using var nodeCom = geometryObjectsCom.HighlightedNode();
+    if (!nodeCom.IsNull)
+        Console.WriteLine("Under the mouse: " + nodeCom.FullName());
+}
+```

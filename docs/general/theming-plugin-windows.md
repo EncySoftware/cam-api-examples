@@ -13,7 +13,9 @@ This page is about **applying** the palette. For **reading** it — `Name` / `Ki
 ## Rules
 
 1. Read the palette **once**, when the window opens, and treat it as best-effort: if the host does
-   not expose a theme, keep the framework defaults and never throw.
+   not expose a theme, keep the framework defaults and never throw. A window that stays open reads it
+   again when the theme changes: `appCom.RegisterThemeChangedHandler(...)`, see
+   [api/application.md § Themes](../api/application.md#themes).
 2. **WPF** — put the palette into resource brushes referenced with `DynamicResource`. That is the
    whole job.
 3. **WinForms** — assigning `BackColor` is not enough. Controls painted by Windows visual styles

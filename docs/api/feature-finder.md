@@ -8,6 +8,11 @@
 All .NET examples use the `ComWrapper<T>` pattern and the extension methods from
 `CAMAPI.DotnetHelper`. Raw IDL access is shown as secondary "direct access" notes.
 
+**Namespace:** `CAMAPI.FeatureFinder`
+**Helpers:** `FeatureFinderHelper`, `FeatureListHelper`, `FeatureHelper`, `FeatureSubtypesHelper` (`CAMAPI.DotnetHelper`); the accessor `FeatureFinder()` is in `ProjectHelper`
+**Over IPC:** [`../ipc/feature-finder.md`](../ipc/feature-finder.md)
+**Examples:** [`UI/FeatureFinderViewerNet`](../../UI/FeatureFinderViewerNet/project/main/Services/FeatureScanService.cs), [`UI/SelectedFeaturesViewerNet`](../../UI/SelectedFeaturesViewerNet/project/main/SelectedFeaturesWindow.xaml.cs)
+
 ---
 
 ## Table of contents
@@ -22,6 +27,7 @@ All .NET examples use the `ComWrapper<T>` pattern and the extension methods from
 8. [Driving operation creation from a feature](#8-driving-operation-creation-from-a-feature)
 9. [The FeatureFinderUpdated event](#9-the-featurefinderupdated-event)
 10. [Enum reference](#10-enum-reference)
+11. [Related examples](#11-related-examples)
 
 ---
 
@@ -43,7 +49,11 @@ ICamApiProject
                  └─ (QI) ICamApiHoleFeature / ICamApiPocketFeature / ICamApiFilletFeature /
                          ICamApiChamferFeature / ICamApiPlaneFeature / ICamApiEdgeFeature /
                          ICamApiTangentEdgeFeature / ICamApiComplexHoleFeature ...
+                 └─ (QI) ICamApi25DFeature / ICamApi25DPart — features of SCAD drawings
+                         (caft25D…), see CAMAPI.Feature25D
 ```
+
+Features of SCAD drawings (`caft25D…`) are described in [feature25d.md](feature25d.md).
 
 A feature list is a **snapshot**: it reflects the recognition state at the moment you asked
 for it. Re-query (or watch `UpdateStamp`) after recognition runs again.
@@ -60,7 +70,8 @@ using var projectCom  = appCom.GetActiveProject();
 using var finderCom   = projectCom.FeatureFinder();   // ComWrapper<ICamApiFeatureFinder>
 ```
 
-Helper class: `FeatureFinderHelper` in `CAMAPI.DotnetHelper`.
+Helper class: `FeatureFinderHelper` in `CAMAPI.DotnetHelper`. Its methods that wrap a call with
+`out TResultStatus` throw `System.Exception` with the ENCY message when the call returns `rsError`.
 
 > **Direct access (IDL):** `ICamApiProject.FeatureFinder` is a read-only property returning
 > `ICamApiFeatureFinder*`.
@@ -97,7 +108,7 @@ Subscribe to `FeatureFinderUpdated` (see §9) instead of polling — recommended
 
 | Member (helper) | Description |
 |---|---|
-| `finderCom.RunRecognition(waitForCompletion)` | Start recognition; block when `waitForCompletion` is `true` |
+| `finderCom.RunRecognition(waitForCompletion = false)` | Start recognition; block until it finishes when `waitForCompletion` is `true` |
 | `finderCom.CancelRecognition()` | Abort an in-progress background recognition; no-op if nothing is running. `IsUpdating` clears once the worker stops |
 | `finderCom.IsUpdating()` | `true` while background recognition is running |
 | `finderCom.RecognitionProgress()` | Current progress `0..100`, read while updating |
@@ -111,20 +122,26 @@ Subscribe to `FeatureFinderUpdated` (see §9) instead of polling — recommended
 
 ## 4. Retrieving features
 
-All retrieval helpers return a `ComWrapper<ICamApiFeatureList>` (dispose it with `using`).
+All list helpers return a `ComWrapper<ICamApiFeatureList>` (dispose it with `using`).
 
 | Helper | Returns |
 |---|---|
-| `finderCom.GetFeatures(includeDeleted)` | Features of the **current part setup** |
-| `finderCom.GetAllFeatures(includeDeleted)` | Features across **all setups** of the model |
+| `finderCom.GetFeatures(includeDeleted = false)` | Features of the **current part setup** |
+| `finderCom.GetAllFeatures(includeDeleted = false)` | Features across **all setups** of the model |
 | `finderCom.GetSelectedFeatures()` | Only the features currently selected in the UI |
-| `finderCom.GetFeatureById(id)` | A single `ICamApiFeature?` by its unique id (`null` if not found) |
-| `finderCom.GetFeaturesForNode(nodeName, useRefMatrix, refMatrix)` | Recognize candidates for one geometry tree node (by `FullName`) |
-| `finderCom.GetFeaturesForSelected()` | Recognize candidates aggregated over the selected geometry nodes |
-| `GetFeaturesByType(featureType, out ret)` | **All** recognized features of one type across the whole model — no helper, call via `Invoke` |
+| `finderCom.GetFeatureById(id)` | `ComWrapper<ICamApiFeature>` of one feature by its unique id; when there is no such feature the wrapper is empty — check `IsNull` |
+| `finderCom.GetFeaturesForNode(nodeName, useRefMatrix = false, refMatrix = default)` | Recognize features for one geometry tree node, addressed by its full name (`ICAMAPIGeometryTreeNode.FullName`); `useRefMatrix = true` applies `refMatrix` (`TST3DMatrix`) to disambiguate the orientation |
+| `finderCom.GetFeaturesForSelected()` | Recognize candidate features over every selected geometry tree node, deduplicated; an empty list when nothing is selected |
+| `finderCom.GetFeaturesByType(featureType)` | **All** features of one `TCamApiFeatureType` across the whole model — see below |
 
 `includeDeleted` defaults to `false`; pass `true` to include features whose status is
 `cafsDeleted`.
+
+> **Direct access (IDL):** `GetFeatures(in boolean IncludeDeleted, out TResultStatus)`,
+> `GetAllFeatures(in boolean IncludeDeleted, out TResultStatus)`, `GetSelectedFeatures(out TResultStatus)`,
+> `GetFeatureById(in string Id, out TResultStatus)`,
+> `GetFeaturesForNode(in string NodeName, in boolean UseRefMatrix, in TST3DMatrix RefMatrix, out TResultStatus)`,
+> `GetFeaturesForSelected(out TResultStatus)`, `GetFeaturesByType(in TCamApiFeatureType FeatureType, out TResultStatus)`.
 
 ### GetFeaturesByType — when GetFeatures comes back under-typed
 
@@ -138,20 +155,15 @@ recognition — the same path the right-click *Recognize* menu uses — and retu
 deduplicated instances of the requested type, including the ones the cached set omits.
 
 ```csharp
-using var listCom = finderCom.InvokeAndWrap(f =>
-{
-    var list = f.GetFeaturesByType(TCamApiFeatureType.caftPocket, out var status);
-    if (status.Code == TResultStatusCode.rsError)
-        throw new Exception(status.Description);
-    return list;
-});
+using var listCom = finderCom.GetFeaturesByType(TCamApiFeatureType.caftPocket);
 
 foreach (var featureCom in listCom.Enumerate())
 {
-    using var pocketCom = featureCom.AsInstanceOf<ICamApiPocketFeature>();
+    using var pocketCom = featureCom.AsPocketFeature();
     if (!pocketCom.IsNull)
     {
         // typed pocket data is actually available here
+        Console.WriteLine($"{pocketCom.PocketType()} depth {pocketCom.Height():0.###}");
     }
 }
 ```
@@ -161,6 +173,17 @@ foreach (var featureCom in listCom.Enumerate())
 
 > **It re-recognizes per node, so it is far more expensive than `GetFeatures`.** Call it for
 > the one type you need, not in a loop over every `TCamApiFeatureType`.
+
+- **Call it on the main thread only.** There the list is checked against the geometry tree and
+  there it changes (the tree, an export of a drawing). From another thread the list is read
+  without synchronization and may change during the call.
+- **`caft25DOutline` … `caft25DPart`** return the features of the SCAD drawings in the geometry
+  tree; the feature finder does not recognize them. Their data is read through
+  `ICamApi25DFeature` / `ICamApi25DPart` (namespace `CAMAPI.Feature25D`; helpers `As25DFeature()` /
+  `As25DPart()` in `CAMAPI.DotnetHelper.Feature25D`) — see [feature25d.md](feature25d.md). While recognition is running
+  (`IsUpdating()` is `true`) these types end with `rsError` — the helper throws; ask again when
+  `IsUpdating()` is `false`. A drawing removed from the tree (also to the undo bin) leaves the
+  list, and `UpdateStamp` changes.
 
 ### Typical read loop
 
@@ -244,6 +267,8 @@ for (int i = 0; i < featureCom.SubFeatureCount(); i++)
 Most feature types implement an extended interface with type-specific measurements. Obtain it
 with the `As…Feature` helpers on `FeatureHelper`; each returns a wrapper that may be wrapping
 `null` — always check `.IsNull` before use. Measurement accessors live on `FeatureSubtypesHelper`.
+The generic `ComWrapper<T>.AsInstanceOf<TTarget>()` behaves differently: it returns C# `null`
+(not an empty wrapper) when the interface is missing, so test it with `is null`, not `.IsNull`.
 
 ```csharp
 using var featureCom = listCom.GetFeature(i);
@@ -259,26 +284,51 @@ if (!holeCom.IsNull)
 
 ### ICamApiHoleFeature (simple hole)
 
-`Diameter`, `Height` (depth), `TipAngle`, `TaperAngle`, `CircumAngle`, `IsBlind`,
-`IsCrossHole`, `TopRc`, `BtmRc`, `ThreadOD`, `ThreadHeight`, `ThreadZMax`, `ThreadZMin`,
-`ChamferSize`, `ChamferAngle` — all `double` except the two `bool` flags.
-`ThreadOD == 0` means no thread; `TipAngle == 0` means a flat bottom.
+Obtain via `AsHoleFeature()`.
+
+| Member | Type | Description |
+|---|---|---|
+| `Diameter()` | `double` | Diameter of the hole |
+| `Height()` | `double` | Depth of the hole |
+| `TipAngle()` | `double` | Tip angle of the drill point, degrees; `0` for a flat bottom |
+| `TaperAngle()` | `double` | Taper angle of the hole wall, degrees |
+| `CircumAngle()` | `double` | Arc coverage of a partial hole, degrees; `360` for a full one |
+| `IsBlind()` | `bool` | The hole does not go through the part |
+| `IsCrossHole()` | `bool` | Another hole intersects this one |
+| `TopRc()`, `BtmRc()` | `double` | Corner radius at the top / at the bottom of the hole |
+| `ThreadOD()` | `double` | Thread outer diameter; `0` when there is no thread |
+| `ThreadHeight()` | `double` | Thread depth |
+| `ThreadZMax()`, `ThreadZMin()` | `double` | Z range of the thread in the feature LCS |
+| `ChamferSize()` | `double` | Chamfer size at the hole entrance |
+| `ChamferAngle()` | `double` | Chamfer angle at the hole entrance, degrees |
 
 ### ICamApiComplexHoleFeature (multi-step / grooved hole)
+
+Obtain via `AsComplexHoleFeature()`.
 
 | Member | Type | Description |
 |---|---|---|
 | `IsConicalHole()` | `bool` | Conical overall shape |
-| `CircumAngle()` | `double` | Arc coverage (360 = full) |
+| `CircumAngle()` | `double` | Arc coverage of a partial hole, degrees (360 = full) |
 | `GrooveCount()` | `int` | Number of grooves |
 | `GetGroove(i)` | `ComWrapper<ICamApiFeature>` | Groove `i`; QI to `ICamApiHoleGrooveFeature` |
 
 ### ICamApiHoleGrooveFeature (undercut / step inside a complex hole)
 
-`Index`, `ChildGrooveCount` (`int`); `ShapeType` (`TCamApiHoleGrooveShapeType`, §10);
-`ShapeDiameter`, `ShapeHeight`, `ShapeDepth`, `ShapeRadius`, `ShapeTopRc`, `ShapeBtmRc`
-(`double`); `ShapeIsBlind` (`bool`). `ShapeRadius` is meaningful only for round shapes;
-`ShapeTopRc`/`ShapeBtmRc` only for square shapes (0 otherwise).
+No `As…` helper: cast the groove with `InvokeAndWrap(f => f as ICamApiHoleGrooveFeature)`, as in
+the snippet below.
+
+| Member | Type | Description |
+|---|---|---|
+| `Index()` | `int` | Sequential index of the groove inside the complex hole |
+| `ChildGrooveCount()` | `int` | Number of child grooves nested inside this groove |
+| `ShapeType()` | `TCamApiHoleGrooveShapeType` | General / square / trapezoid / round — see §10 |
+| `ShapeDiameter()` | `double` | Nominal diameter of the groove shape |
+| `ShapeHeight()` | `double` | Height of the groove shape |
+| `ShapeDepth()` | `double` | Radial depth of the groove shape |
+| `ShapeIsBlind()` | `bool` | The groove does not go through |
+| `ShapeRadius()` | `double` | Corner radius of a round shape; `0` for other shapes |
+| `ShapeTopRc()`, `ShapeBtmRc()` | `double` | Top / bottom corner radius of a square shape; `0` for other shapes |
 
 ```csharp
 using var complexCom = featureCom.AsComplexHoleFeature();
@@ -297,6 +347,8 @@ if (!complexCom.IsNull)
 
 ### ICamApiPocketFeature (pocket / boss / side)
 
+Obtain via `AsPocketFeature()`.
+
 | Member | Type | Description |
 |---|---|---|
 | `Height()` | `double` | Depth |
@@ -313,8 +365,11 @@ if (!complexCom.IsNull)
 Each exposes a single `Size()` (`double`): fillet radius, chamfer size, planar-face
 characteristic size, and edge-feature characteristic size respectively. Obtain via
 `AsFilletFeature()`, `AsChamferFeature()`, `AsPlaneFeature()`, `AsEdgeFeature()`.
+`ICamApiEdgeFeature` is the extended interface of the loop, open-loop and window edge features.
 
 ### ICamApiTangentEdgeFeature
+
+Obtain via `AsTangentEdgeFeature()`.
 
 | Member | Type | Description |
 |---|---|---|
@@ -369,32 +424,55 @@ Assignment. Returns `false` if no feature matched.
 using var finderCom = projectCom.FeatureFinder();
 finderCom.RunRecognition(waitForCompletion: true);
 
-// Collect the base entities of the holes we want to machine
-string entityNames;
+// Collect the base entities of the first hole
+string? entityNames = null;
 using (var listCom = finderCom.GetFeatures(includeDeleted: false))
 {
-    using var holeFeatureCom = listCom.GetFeature(0);
-    entityNames = string.Join("\n", holeFeatureCom.BaseEntityNames());
+    foreach (var featureCom in listCom.Enumerate())
+    {
+        if (featureCom.FeatureType() != TCamApiFeatureType.caftHole)
+            continue;
+        entityNames = string.Join("\n", featureCom.BaseEntityNames());
+        break;
+    }
 }
 
 // Select them, then create a drilling operation that picks them up
-bool matched = finderCom.SelectFeatureByBaseEntities(
-    entityNames, (int)TCamApiFeatureType.caftHole);
-if (matched)
+if (entityNames != null
+    && finderCom.SelectFeatureByBaseEntities(entityNames, (int)TCamApiFeatureType.caftHole))
 {
     // technologistCom.CreateOperation(...) — see project.md
 }
 ```
+
+The helper takes the feature type as `int`; the IDL method takes `TCamApiFeatureType`.
+
+> **Direct access (IDL):** `SelectFeatureByBaseEntities(in string BaseEntityNames, in TCamApiFeatureType FeatureType, out TResultStatus): boolean`.
+
+**Without touching the selection.** The job assignment of an operation can also take a feature
+object directly: `ICamApiModelFormerWithHoles.AddHoleFromFeature(feature)` (one hole item for an
+`ICamApiHoleFeature`, one item per step for an `ICamApiComplexHoleFeature`) and
+`ICamApiModelFormerWithPocket.AddPocketFromFeature(feature)` (one item per base face of the feature
+that turns out to be a pocket or a side wall; pockets and features come from two independent
+recognizers, so feeding every feature does not necessarily reach every pocket). Helpers:
+`AddHoleFromFeature(featureCom)` / `AddPocketFromFeature(featureCom)` in `ModelFormerWithHolesHelper` /
+`ModelFormerWithPocketHelper`. Model formers are described in [nc-simulation.md](nc-simulation.md).
 
 ---
 
 ## 9. The FeatureFinderUpdated event
 
 For background recognition, subscribe instead of polling. Register the handler on the
-**project** with the event key `"FeatureFinderUpdated"`; ENCY calls it when the feature list
-changes.
+**project** (`ICamApiProject.RegisterHandler`, event key `"FeatureFinderUpdated"`); ENCY calls
+it when feature recognition has completed and the feature list was updated. There is no
+dedicated helper for this event: register with a raw `Invoke`, unregister with the
+`ProjectHelper.UnregisterHandler` helper.
 
 ```csharp
+using CAMAPI.DotnetHelper;   // ListString, helpers
+using CAMAPI.EventHandler;   // ICamApiEventHandler
+using CAMAPI.FeatureFinder;  // ICamApiHandlerFeatureFinderUpdated
+
 // The handler must implement ICamApiEventHandler (base) plus the specific handler interface.
 public class FeatureFinderUpdatedHandler : ICamApiEventHandler, ICamApiHandlerFeatureFinderUpdated
 {
@@ -415,8 +493,10 @@ events.Add(typeof(ICamApiHandlerFeatureFinderUpdated).GUID.ToString("B"));
 projectCom.Invoke(p => p.RegisterHandler("MyPlugin.FeatureFinder", handler, events, out _));
 
 // ... later, when tearing down:
-projectCom.Invoke(p => p.UnregisterHandler("MyPlugin.FeatureFinder", out _));
+projectCom.UnregisterHandler("MyPlugin.FeatureFinder");
 ```
+
+Keep a reference to the handler object while it is registered.
 
 The `events` list holds the GUIDs of the handler interfaces your object implements (an empty
 `ListString` registers all of them). `handlerIdent` is the identifier you pass to
@@ -452,6 +532,19 @@ event registration pattern.
 | 15 | `caftBorder` | — |
 | 16 | `caftRev` | — |
 | 17 | `caftRuled` | — |
+| 18 | `caftColorFace` | — |
+| 19 | `caft25DOutline` | `ICamApi25DFeature` — SCAD drawing (2.5D): part outline |
+| 20 | `caft25DHole` | `ICamApi25DFeature` — SCAD drawing (2.5D): hole |
+| 21 | `caft25DPocket` | `ICamApi25DFeature` — SCAD drawing (2.5D): pocket |
+| 22 | `caft25DWindow` | `ICamApi25DFeature` — SCAD drawing (2.5D): through window |
+| 23 | `caft25DSlot` | `ICamApi25DFeature` — SCAD drawing (2.5D): slot |
+| 24 | `caft25DBoss` | `ICamApi25DFeature` — SCAD drawing (2.5D): boss |
+| 25 | `caft25DTurned` | `ICamApi25DFeature` — SCAD drawing (2.5D): turned surface |
+| 26 | `caft25DPart` | `ICamApi25DPart` — SCAD drawing (2.5D): the part — thickness, size and general PMI |
+
+The values are implicit (no explicit numbers in the IDL), counted from `0` in declaration order.
+`ICamApi25DFeature` and `ICamApi25DPart` belong to `CAMAPI.Feature25D` (in process only,
+[feature25d.md](feature25d.md)); query these types with `GetFeaturesByType` ([§4](#4-retrieving-features)).
 
 ### TCamApiFeatureStatus
 
@@ -487,3 +580,12 @@ event registration pattern.
 | 1 | `cahgsSquare` |
 | 2 | `cahgsTrapezoid` |
 | 3 | `cahgsRound` |
+
+---
+
+## 11. Related examples
+
+| Example | Location | Topics covered |
+|---|---|---|
+| Feature finder viewer | [`UI/FeatureFinderViewerNet/`](../../UI/FeatureFinderViewerNet/project/main/Services/FeatureScanService.cs) | `RunRecognition` in the background with `IsUpdating` polling, `GetFeaturesForNode` per leaf node, `Enumerate`, `BaseEntityNames`, base and typed feature properties |
+| Selected features viewer | [`UI/SelectedFeaturesViewerNet/`](../../UI/SelectedFeaturesViewerNet/project/main/SelectedFeaturesWindow.xaml.cs) | `GetFeaturesForSelected` from a WPF window, calls moved to an MTA thread |

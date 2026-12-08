@@ -17,6 +17,7 @@ Every plugin class must implement **`IExtension`** (to carry metadata) plus exac
 | Add items to the right-click menu on a geometry tree node | `IExtensionGeomModelNodePopup` |
 | Implement a custom toolpath calculation algorithm | `ICamApiTechOperationSolver` |
 | Post-process (transform) CLD toolpath data after calculation | `IExtensionGeomCLDataConverter` |
+| Add a tab of your own to the main window, next to Model / Machining / Simulation | `IExtensionMainTab` |
 
 ---
 
@@ -133,11 +134,13 @@ public class MyUtilityExtension : IExtension, IExtensionUtility
 
 ```csharp
 using var appCom = ComWrapper.Create(context.CamApplication);
-using var projectCom = appCom.InvokeAndWrap(app => app.GetActiveProject(out _))
-    ?? throw new Exception("No active project.");
-using var technologistCom = projectCom.InvokeAndWrap(p => p.Technologist);
-using var operationCom = technologistCom.InvokeAndWrap(t => t.CurrentOperation)
-    ?? throw new Exception("No operation is selected.");
+using var projectCom = appCom.GetActiveProject();
+if (projectCom.IsNull)
+    throw new Exception("No active project.");
+using var technologistCom = projectCom.Technologist();
+using var operationCom = technologistCom.CurrentOperation();
+if (operationCom.IsNull)
+    throw new Exception("No operation is selected.");
 ```
 
 Returns `null` if nothing is selected in the technology tree.
@@ -216,27 +219,21 @@ public class MyOperationPopup : IExtension, IExtensionOperationPopup
 {
     public IExtensionInfo? Info { get; set; }
 
-    public TResultStatus Build(IExtensionOperationPopupBuildContext context)
+    public void Build(IExtensionOperationPopupBuildContext context, out TResultStatus resultStatus)
     {
-        TResultStatus status = default;
+        resultStatus = default;
         try
         {
             var popup = context.OperationPopup;
-            var op = context.SelectedOperation;
 
-            popup.AddItem(
-                name: "my_action",
-                caption: "My Action",
-                enabled: true,
-                onClicked: new MyClickHandler(),
-                resultStatus: out _);
+            // Name, Caption, Enabled, OnClicked (implements ICamApiTechnologyFormOperationPopupItemOnClicked)
+            popup.AddItem("my_action", "My Action", true, new MyClickHandler(), out resultStatus);
         }
         catch (Exception e)
         {
-            status.Code = TResultStatusCode.rsError;
-            status.Description = e.Message;
+            resultStatus.Code = TResultStatusCode.rsError;
+            resultStatus.Description = e.Message;
         }
-        return status;
     }
 }
 ```
@@ -271,24 +268,19 @@ public class MyGeomNodePopup : IExtension, IExtensionGeomModelNodePopup
 {
     public IExtensionInfo? Info { get; set; }
 
-    public TResultStatus Build(IExtensionGeomModelNodePopupBuildContext context)
+    public void Build(IExtensionGeomModelNodePopupBuildContext context, out TResultStatus resultStatus)
     {
-        TResultStatus status = default;
+        resultStatus = default;
         try
         {
-            context.NodePopup.AddItem(
-                name: "show_full_name",
-                caption: "Show Full Name",
-                enabled: true,
-                onClicked: new MyNodeClickHandler(),
-                resultStatus: out _);
+            // Name, Caption, Enabled, OnClicked (implements ICamApiGeomModelNodePopupItemOnClicked)
+            context.NodePopup.AddItem("show_full_name", "Show Full Name", true, new MyNodeClickHandler(), out resultStatus);
         }
         catch (Exception e)
         {
-            status.Code = TResultStatusCode.rsError;
-            status.Description = e.Message;
+            resultStatus.Code = TResultStatusCode.rsError;
+            resultStatus.Description = e.Message;
         }
-        return status;
     }
 }
 ```
@@ -321,6 +313,7 @@ using CAMAPI.MCDFormerTypes;
 using CAMAPI.ResultStatus;
 using CAMAPI.TechOperation;
 using STCustomPropTypes;
+using STTypes;
 
 namespace MyPlugin;
 
@@ -448,6 +441,58 @@ public class MyCLDataConverter : IExtension, IExtensionGeomCLDataConverter
 > **Direct access (IDL):** `IExtensionGeomCLDataConverter.GetCLDReceiverWrapper(ICamApiTechOperation*, ICamApiCLDReceiver*, out TResultStatus, return ICamApiCLDReceiver*)`
 
 **Example:** [`CLData/ExtensionGeomCLDataConverterNet/project/main/ExtensionGeomCLDataConverter.cs`](../../CLData/ExtensionGeomCLDataConverterNet/project/main/ExtensionGeomCLDataConverter.cs)
+
+---
+
+### IExtensionTypeInfoMainTab → IExtensionMainTab
+
+**Use when:** the extension needs a page of its own among the main tabs of the main window. The page takes the left panel; the 3D view stays as the last built-in tab showed it. Only the desktop application on Windows shows the tabs. Needs ENCY 3.0.22 or newer.
+
+**JSON type info fields (`"main_tab"`):** `id`, `name`, `caption` (text on the button), `hint_text`, `icon_path` (relative to the folder of the library, empty — no icon), `order` (built-in tabs: 100 model, 200 machining, 300 simulation; 1000 by default).
+
+**Lifetime:** ENCY shows the button without loading the extension, loads it when the tab is opened for the first time and keeps it until ENCY closes, the extension is disabled, or a library of extensions is installed or removed. The next opening of the tab creates the page anew. ENCY calls `CreatePage`, `OnShow`, `OnHide`, `DestroyPage` on its main thread.
+
+**Context received:** `IExtensionMainTabContext` — `CamApplication` and `HostWindowHandle` (the window the extension creates one child window in; ENCY keeps its size). The context lives only during the call.
+
+**Implementation:** the page lives on an STA thread of its own — `MainTabPageHost` from `CAMAPI.DotnetHelper` does it. The host wraps `context.CamApplication` into `ComWrapper`, gives it to the content factory and keeps it as `host.CamApplication`; the extension calls ENCY through it and neither creates nor releases the wrapper:
+
+```csharp
+public void CreatePage(IExtensionMainTabContext context, out TResultStatus resultStatus)
+{
+    resultStatus = default;
+    try
+    {
+        // ENCY waits while the content is created: the factory must not call ENCY, even through the wrapper
+        _host = MainTabPageHost.Create(context, app => new MyPage(app));
+    }
+    catch (Exception e)
+    {
+        resultStatus.Code = TResultStatusCode.rsError;
+        resultStatus.Description = e.Message;
+    }
+}
+
+public void DestroyPage(IExtensionMainTabContext context, out TResultStatus resultStatus)
+{
+    resultStatus = default;
+    var host = _host;
+    _host = null;
+    // unsubscribe from ENCY events through host.CamApplication here, before Dispose releases it
+    // releases CamApplication on the page thread after the current call of the page; does not wait: ENCY waits for the page window itself
+    host?.Dispose();
+}
+```
+
+Rules of the page thread:
+- the page calls ENCY only through `ComWrapper` — `Invoke` runs the call on an MTA thread and processes the page messages while it waits; never call ENCY directly from the page thread;
+- ENCY-side code (`OnShow` and the rest) only posts to the page thread with `Dispatcher.BeginInvoke`, never waits for it;
+- the page catches its exceptions: one left on the page thread closes ENCY.
+
+The active tab: `ICamApiApplicationMainForm.ActiveMainTabId` (`"model"`, `"machining"`, `"simulation"` — `MainTabIds` — or the extension id), `SetActiveMainTab(TabId)`, event `ICamApiHandlerApplicationMainFormActiveMainTabChanged` (`RegisterActiveMainTabChangedHandler`).
+
+> **Direct access (IDL):** `IExtensionMainTab.CreatePage / OnShow / OnHide / DestroyPage(IExtensionMainTabContext*, out TResultStatus)`
+
+**Example:** [`UI/ExtensionMainTabNet/project/main/ExtensionMainTab.cs`](../../UI/ExtensionMainTabNet/project/main/ExtensionMainTab.cs)
 
 ---
 

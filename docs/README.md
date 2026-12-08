@@ -39,24 +39,33 @@ This documentation is written for Claude instances helping developers write plug
 
 ### CAMAPI domain reference
 - [Application & singletons](api/application.md) — ICamApiApplication, utilities, macros, events, collections
-- [Entry points](api/entry-points.md) — IExtensionManager, IExtensionStorage, IExtensionLogger
-- [Project](api/project.md) — ICamApiProject, technologist, tech operations, parts, stages, snapshots
-- [Geometry](api/geometry.md) — model tree, entities, faces, curves, mesh, coordinate systems, GeomPicker, sketcher, point snapper
+- [Entry points](api/entry-points.md) — every entry-point interface, IExtensionManager, IExtensionStorage, IExtensionLogger, tech solvers
+- [Project](api/project.md) — ICamApiProject, technologist, tech operations, parts, stages, snapshots, etalon projects
+- [Geometry](api/geometry.md) — model tree, entities, faces, curves, mesh, coordinate systems, GeomPicker, sketcher, point snapper, nesting
 - [CAD](api/cad.md) — CAD modelling: sketches, DXF / GSF import, extrude, revolve, cut / union / intersect, fillet, chamfer, draft, bodies, sketch on a body face
+- [PMI](api/pmi.md) — dimensions, tolerances, datums, roughness, notes and threads of imported models and drawings
 - [Feature finder](api/feature-finder.md) — automatic recognition of holes, pockets, fillets, chamfers, planes, edges
-- [Tools & machine](api/tools-machine.md) — machining tools, tool lists, machines, workpiece setup, live machine state
-- [NC & simulation](api/nc-simulation.md) — NCMaker, Simulator, CLDReceiver, ModelFormer, TechOperationSolver
-- [UI](api/ui.md) — main form, viewport, view cube, dialogs, SimplePropIterator, CamApiInspectorWindow, the inspector inside your own window
+- [2.5D features of drawings](api/feature25d.md) — outlines, holes, pockets, windows, slots, bosses, turned features and parts of a drawing, with their levels and annotations
+- [Tools & machine](api/tools-machine.md) — machining tools, tool lists, tool assemblies, thread libraries, feeds and speeds, machines, workpiece setup, live machine state
+- [MachineKit files](api/machine-kit.md) — create, open and edit `.mKit` tool library files: components, connections, parameters, plug and sockets, models and recognition
+- [NC & simulation](api/nc-simulation.md) — NCMaker, Simulator, CLDReceiver, model formers and their items, reading the workpiece back (primitive size and position, bounding box), TechOperationSolver
+- [Simulation scene](api/simulation-scene.md) — what the simulation shows as meshes, polylines and node matrices, for a renderer outside ENCY
+- [Probing](api/probing.md) — probing operations: measuring cycles, their geometry, actions and templates
+- [PLM](api/plm.md) — writing a PLM extension, PLM connections, project upload, tools from PLM
+- [UI](api/ui.md) — main form, viewport, view cube, dialogs, SimplePropIterator, CamApiInspectorWindow, the inspector inside your own window, context menus
 
 ### CAMIPC domain reference
-- [Connection](ipc/connection.md) — DLL loading, IIpcHelper, TExecuteContext, IAsyncResult, event listeners
+- [Connection](ipc/connection.md) — DLL loading, IIpcHelper, TExecuteContext, long-running work, event listeners
 - [Application](ipc/application.md) — ICamIpcApplication, paths, extension manager, logger, XmlProp
 - [Project](ipc/project.md) — differences from CAMAPI project domain
 - [Geometry](ipc/geometry.md) — differences from CAMAPI geometry domain
 - [CAD](ipc/cad.md) — differences from CAMAPI CAD domain
+- [PMI](ipc/pmi.md) — differences from CAMAPI PMI
 - [Feature finder](ipc/feature-finder.md) — differences from CAMAPI feature-finder domain
 - [Tools & machine](ipc/tools-machine.md) — differences from CAMAPI tools domain
+- [MachineKit files](ipc/machine-kit.md) — differences from CAMAPI MachineKit files
 - [NC & simulation](ipc/nc-simulation.md) — differences from CAMAPI NC domain
+- [Simulation scene](ipc/simulation-scene.md) — differences from CAMAPI simulation scene
 - [UI](ipc/ui.md) — main form, viewport, view cube, PrimeView, PrimeViewModel
 - [Extra](ipc/extra.md) — CloudsApp, FunctionalTest, Extension.PLM
 - [Macros — record & save over IPC](ipc/macros.md) — MacroManager → builder → commands, recording lifecycle, command schema, guard cases
@@ -82,15 +91,19 @@ public class MyPlugin : IExtension, IExtensionUtility {
     }
 }
 
-// 2. Register in extension.json (see general/extension-entry-points.md for full format)
+// 2. Describe it in the library's *.settings.json (see general/extension-entry-points.md for the format)
 ```
 
 ### Minimal CAMIPC connection
 ```csharp
-// Load helper DLL and connect (see ipc/connection.md for full details)
-var helper = IpcHelperLoader.Load("CAMIPC.Helper.Cam.dll");
-var context = new TExecuteContext { Timeout = 5000 };
-using var appCom = helper.ConnectToRunningInstance(context);
+// Load CAMIPC.Helper.Cam.dll and take a running ENCY. The full code, the choice of the instance
+// and the release order of the helper and its DLL are in ipc/connection.md
+var helperDllPtr = NativeLibLoader.LoadDll(helperPath, out var loadResult);
+var createHelper = NativeLibLoader.GetProc<CreateHelperDelegate>(helperDllPtr, "CreateHelper");
+var helperCom = new ComWrapper<IIpcHelper>(createHelper());
+using var instancesCom = helperCom.GetRunningCamAppList();
+using var appCom = instancesCom.GetApplication(0);   // pick by IsAlive() / IsWindowed() / process id
+using var projectCom = appCom.Project();
 ```
 
 ### COM lifetime rule

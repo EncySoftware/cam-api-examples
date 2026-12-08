@@ -24,9 +24,12 @@ CAMIPC is the inter-process API for standalone .NET/C++ applications that commun
 | Project, Technologist, Operations | [ipc/project.md](project.md) |
 | Geometry | [ipc/geometry.md](geometry.md) |
 | CAD modelling | [ipc/cad.md](cad.md) |
+| PMI | [ipc/pmi.md](pmi.md) |
 | Feature finder | [ipc/feature-finder.md](feature-finder.md) |
 | Tools & Machine | [ipc/tools-machine.md](tools-machine.md) |
+| MachineKit files (`.mKit` tool libraries) | [ipc/machine-kit.md](machine-kit.md) |
 | NC Generation & Simulation | [ipc/nc-simulation.md](nc-simulation.md) |
+| Simulation scene | [ipc/simulation-scene.md](simulation-scene.md) |
 | Application, Logger, XmlProp | [ipc/application.md](application.md) |
 | UI (viewport, Prime) | [ipc/ui.md](ui.md) |
 | Clouds, Tests, PLM | [ipc/extra.md](extra.md) |

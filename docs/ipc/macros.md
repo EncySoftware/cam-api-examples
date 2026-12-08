@@ -1,13 +1,17 @@
 # Recording and saving a macro over IPC (CAMIPC)
 
 A macro is recorded as a sequence of commands, then generated into a runnable macro.
-This is the full flow, top to bottom.
+This is the full flow, top to bottom. The steps below use the IDL names without the
+`TExecuteContext` argument every call takes; the .NET helpers (`MacroManagerHelper`,
+`MacroBuilderHelper`, `MacroCommandsManagerHelper`, ...) and a C# version of the flow are in
+[application.md](application.md#icamipcmacromanager). The CAMAPI model behind it is
+in [../api/application.md](../api/application.md#icamapimacromanager).
 
 ## Objects
 
 ```
-application.MacroManager → GetMacroBuilder → builder
-builder.GetCommandsManager → commands
+application.MacroManager → GetMacroBuilder → builder     // ICamIpcMacroManager → ICamIpcMacroBuilder
+builder.GetCommandsManager → commands                    // ICamIpcMacroCommandsManager
 ```
 
 ## Lifecycle
@@ -44,7 +48,13 @@ builder.GetCommandsManager → commands
    ```
    Unknown language id fails with `rsError`. Any settings you leave unset are filled
    with host defaults in the next step (output folder, .NET references, and an
-   auto-generated id when `Id` is empty).
+   auto-generated id when `Id` is empty). For `'dotnet'` the .NET settings are
+   `SetTargetFramework`, `SetSDKVersion` and `SetReferences`; the extension manager gives
+   the values for the last two (`GetApiVersion`, `GetApiDependencies`).
+
+   Optional: `builder.CheckEnvironment(lang)` fails with `rsError` and a description when the
+   environment to build a macro of that language is not ready; `builder.SetupEnvironment(lang)`
+   tries to fix it.
 
 5. **Generate the macro**
    ```
@@ -77,6 +87,8 @@ it fails with `rsError` ("Macro recording is not started").
 > captureStrategy)` call — the three `Add*State` methods map 1:1 to its flags, and
 > `AddRecognizeFeature` is new.
 
+`AddOperationsState(operationIds)` of the CAMAPI commands manager has no IPC counterpart.
+
 ## Discovering a command's parameters
 
 Do not hardcode keys. Ask the schema what a command expects.
@@ -93,11 +105,12 @@ available command types.
 
 - `GetCount()` — number of fields.
 - `GetKey(i)` — the field key (the string you pass to a setter).
-- `GetFieldType(i)` — value type, which dictates the setter to use:
-  - `0 = Str`   → `SetStr`
-  - `1 = Bool`  → `SetBool`
-  - `2 = Int`   → `SetInt`
-  - `3 = Float` → `SetFloat`
+- `GetFieldType(i)` — value type (the integer ordinal of `TMacroCommandParamType`; the
+  .NET helper casts it to the enum), which dictates the setter to use:
+  - `0 = Str` (`mptStr`)   → `SetStr`
+  - `1 = Bool` (`mptBol`)  → `SetBool`
+  - `2 = Int` (`mptInt`)   → `SetInt`
+  - `3 = Float` (`mptFlt`) → `SetFloat`
 - `GetRequired(i)` — `true` ⇒ the field **must** be set, otherwise the macro is malformed.
 
 Rules when filling:
@@ -129,8 +142,9 @@ variantFields := schema.GetClassItemCommand(commandType, discriminator)
 | `Save` | no preceding `CreateMacro` | **error** — "Macro code file is not created. Call CreateMacro first." |
 | `AddMachineState` / `AddWorkpieceState` / `AddStrategyState` / `AddRecognizeFeature` | called before `Start` or after `Stop` | **error** — "Macro recording is not started" |
 
-Instead of tracking the session yourself, ask: `commands.GetIsStarted()` is `true` between
-`Start` and `Stop`. Worth checking when the user may also be recording through the UI.
+Instead of tracking the session yourself, ask: `commands.GetIsStarted()` (helper `IsStarted()`)
+is `true` between `Start` and `Stop`. Worth checking when the user may also be recording through
+the UI.
 
 ## Managing and running macros
 
@@ -152,13 +166,17 @@ not recording:
 | `ExportMacro(id, targetPath)` | Export to a single self-contained `.dmcr` archive |
 | `ImportMacro(sourcePath)` | Import a `.dmcr` archive and register it → `ICamIpcMacroInfo` |
 
+The `MacroManagerHelper` methods have the same names, except `Count()` for `GetCount()`.
+
 `Execute`'s `params` is a **JSON dictionary of user-overridden values**, keyed by step index:
 
 ```json
 {"0": {"feed": "250"}, "3": {"depth": "12.5"}}
 ```
 
-Pass an **empty string** to run with the recorded defaults.
+Pass an **empty string** to run with the recorded defaults. (CAMAPI's `ICamApiMacroManager.Execute`
+also documents macro-variable values under `"vars"`; the IPC IDL documents only the step
+overrides, and the macro variables themselves are not exposed over IPC.)
 
 > `ImportMacro` overwrites a macro with the same id, including its previous folder — check
 > `GetMacroById` first if that matters.
@@ -183,10 +201,18 @@ to run until the user supplies one.
 
 The keys you collect this way are exactly the keys of the `Execute` params JSON.
 
+Helpers: `MacroInfoHelper` (`Id()`, ..., `StepCount()`, `GetStep(i)`, setters `SetId(v)` ...),
+`MacroStepInfoHelper` (`DisplayText()`, `ParamCount()`, `GetParam(i)`, `GroupCaption()`),
+`MacroStepParamHelper` (`Key()`, `LabelText()`, `ParamType()` — cast to `TMacroCommandParamType`,
+`Required()`, `DefaultValue()`, `ValuesString()`).
+
 > The full CAMAPI-side model — including the composite/pill parameter types and the
 > presentation flags — is documented in
 > [`../api/application.md`](../api/application.md#icamapimacrostepinfo--icamapimacrostepparam--discover-overridable-parameters).
-> The IPC mirror exposes the read-only subset listed above.
+> The IPC mirror exposes the read-only subset listed above. Not over IPC: `IsComposite`,
+> `IsModelItem`, `SupportsUseCurrent`, `IsUseCurrent`, `OpType`, `PropPath` and `CommandType` of
+> the step, `Caption` and `VariableName` of the parameter, and the macro variables
+> (`VariableCount`, `Variable[index]`) of `ICamApiMacroInfo`.
 
 ## Language settings and .NET
 

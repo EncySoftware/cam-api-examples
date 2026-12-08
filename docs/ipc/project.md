@@ -12,22 +12,28 @@ This document focuses exclusively on **what differs** in the IPC layer.
 
 ## Key difference: TExecuteContext
 
-Every IPC method that crosses the process boundary takes a `[in, out] struct TExecuteContext*`
-parameter.  The context carries the call's execution state, error information, and
-cancellation token.  In the .NET helper layer this is handled transparently — you
-do not construct or pass `TExecuteContext` manually.
+Most IPC methods that cross the process boundary take a `[in, out] struct TExecuteContext*`
+parameter where the CAMAPI method has an `out TResultStatus` (or nothing). The context carries
+`ExecuteSettings` (`ThreadHandle`, `Timeout`) going in and `ResultStatus` (`Code`,
+`Description`) coming back — see [`connection.md`](connection.md#texecutecontext).
 
-In raw IDL / COM you pass a pointer to a stack-allocated `TExecuteContext` on every
-call:
+Raw call: create a context, pass it by `ref`, check `ResultStatus` afterwards:
 
-```c
-// IDL style (direct COM, not recommended for new code)
-TExecuteContext ctx = {};
-string id = project->GetId(&ctx);
+```csharp
+var ctx = new TExecuteContext();
+string id = projectCom.Invoke(p => p.GetId(ref ctx));
+if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+    throw new Exception(ctx.ResultStatus.Description);
 ```
 
-With the .NET helper the context is managed inside `ComWrapper.Invoke` / `InvokeAndWrap`,
-so the call sites look identical to CAMAPI.
+`ComWrapper.Invoke` / `InvokeAndWrap` do **not** create the context. The extension methods of
+`CAMIPC.DotnetHelper` (`ProjectHelper`, `TechnologistHelper`, `TechOperationHelper`, …) do:
+they build a fresh `TExecuteContext`, pass it, and throw on `rsError`, so the call site looks
+like CAMAPI — `projectCom.Id()`. Members without a helper are called raw as above.
+
+> A few `TechOperationHelper` getters (`Id`, `Calculated`, `ChannelIndex`, `GetNeedDeleteChips`)
+> and the approach/return helpers pass a context but do not check it. Call the raw method when
+> you need the error.
 
 ---
 
@@ -41,6 +47,14 @@ so the call sites look identical to CAMAPI.
 | `ICamApiTechOperationIterator` | `ICamIpcTechOperationIterator` |
 | `ICamApiTechOperationType` | `ICamIpcTechOperationType` |
 | `ICamApiTechOperationTypeIterator` | `ICamIpcTechOperationTypeIterator` |
+| `ICamApiTechOperationWithGCode` | `ICamIpcTechOperationWithGCode` |
+| `ICamApiOperationCatalogList` / `ICamApiOperationCatalog` | `ICamIpcOperationCatalogList` / `ICamIpcOperationCatalog` |
+| `ICamApiOperationCatalogItem` / `ICamApiOperationCatalogItemIterator` | `ICamIpcOperationCatalogItem` / `ICamIpcOperationCatalogItemIterator` |
+| `ICamApiOperationCatalogGroup` / `ICamApiOperationCatalogOperation` | `ICamIpcOperationCatalogGroup` / `ICamIpcOperationCatalogOperation` |
+| `ICamApiApproachReturnRule` / `ICamApiApproachReturnCommand` | `ICamIpcApproachReturnRule` / `ICamIpcApproachReturnCommand` |
+| `ICamApiMcdTree` / `ICamApiMcdNode` / `ICamApiMcdNodeIterator` | `ICamIpcMcdTree` / `ICamIpcMcdNode` / `ICamIpcMcdNodeIterator` |
+| `ICamApiUserParametersList` / `ICamApiUserParameter` | `ICamIpcUserParametersList` / `ICamIpcUserParameter` |
+| `ICamApiRedundantAxesOptimizer` | `ICamIpcRedundantAxesOptimizer` |
 | `ICamApiPart` | `ICamIpcPart` |
 | `ICamApiSetupStage` | `ICamIpcSetupStage` |
 | `ICamApiPartStage` | `ICamIpcPartStage` |
@@ -50,64 +64,99 @@ so the call sites look identical to CAMAPI.
 | `ICamApiUserTechOperationInfo` | `ICamIpcUserTechOperationInfo` |
 | `ICamApiUserTechOperationList` | `ICamIpcUserTechOperationList` |
 
+No IPC counterpart: `ICamApiTechOperationIteratorFilter`, `ICamApiTechOperationOwner`, the
+operation solver interfaces (`ICamApiTechOperationSolver` and its context/progress handler) and
+`ICamApiSimulationTolerances`.
+
 ---
 
 ## ICamIpcProject
 
+Obtained with `applicationCom.Project()` (`ApplicationHelper`; raw
+`ICamIpcApplication.GetActiveProject(ctx)`). The helper throws `InvalidOperationException` when
+there is no active project.
+
 ### Differences from ICamApiProject
 
-1. **All data-returning members are functions, not properties.**  In CAMAPI, `Id`,
-   `FilePath`, and `Technologist` are COM properties.  In CAMIPC they are explicit
+1. **Data-returning members are functions, not properties.**  In CAMAPI, `Id`,
+   `FilePath`, `Technologist` and the rest are COM properties.  In CAMIPC they are explicit
    `GetXxx` functions, each taking `TExecuteContext*`.
 
-   | CAMAPI property | CAMIPC function |
-   |---|---|
-   | `Id` (property) | `GetId(ctx)` |
-   | `FilePath` (property) | `GetFilePath(ctx)` |
-   | `Technologist` (property) | `GetTechnologist(ctx)` |
-   | `Snapshots` (property) | `GetSnapshots(ctx)` |
-   | `NCMaker` (property) | `GetNCMaker(ctx)` |
-   | `GeomImporter` (property) | `GetGeomImporter(ctx)` |
-   | `IsModified` (property) | `GetIsModified(ctx)` |
+   | CAMAPI property | CAMIPC function | Helper |
+   |---|---|---|
+   | `Id` | `GetId(ctx)` | `Id()` |
+   | `FilePath` | `GetFilePath(ctx)` | `FilePath()` |
+   | `Technologist` | `GetTechnologist(ctx)` | `Technologist()` |
+   | `Snapshots` | `GetSnapshots(ctx)` | `Snapshots()` |
+   | `NCMaker` | `GetNCMaker(ctx)` | `NCMaker()` |
+   | `GeomImporter` | `GetGeomImporter(ctx)` | `GeomImporter()` |
+   | `IsModified` | `GetIsModified(ctx)` | `IsModified()` |
+   | `PLMItemId` | `GetPLMItemId(ctx)` | `PLMItemId()` |
+   | `PLMConnectionId` | `GetPLMConnectionId(ctx)` → `GUID` | `PLMConnectionId()` |
 
    `GetIsModified` is a live check of the same condition that triggers the save prompt on
-   close.
+   close. `GetFilePath` is the file the user opened: a project on an external source (network
+   path, removable drive, cloud folder) is worked on in a temp copy, but the path reported stays
+   the source one. `GetPLMItemId` is empty and `GetPLMConnectionId` is an empty GUID when the
+   project did not come from PLM.
 
 2. **`ToolsList`, `CoordinateSystems`, `MachineInformation`, `Machine`, `Simulator`,
-   `GeomModel`, `FeatureFinder`** remain as read-only properties (no `ctx`) on
+   `GeomModel`, `FeatureFinder`, `MachineTools`** remain read-only properties (no `ctx`) on
    `ICamIpcProject` — they return IPC-variant types (`ICamIpcMachiningToolsList`,
-   `ICamIpcFeatureFinder`, etc.). `FeatureFinder` is the new feature-recognition axis — see
-   [`feature-finder.md`](feature-finder.md). `SetMachine(guid, filePath, typeName, ctx)`
-   assigns a machine to the project.
+   `ICamIpcListCoordinateSystem`, `ICamIpcMachineInfo`, `ICamIpcMachine`, `ICamIpcSimulator`,
+   `ICamIpcGeometryModel`, `ICamIpcFeatureFinder`, `ICamIpcMachineTools`). The geometry model
+   property is `GeomModel` over IPC and `CAMAPIGeomModel` in CAMAPI. `MachineTools` is nil in the
+   classic tools mode. Helpers exist for `Machine()`, `Simulator()`, `GeomModel()`,
+   `FeatureFinder()`; for the others use `projectCom.InvokeAndWrap(p => p.ToolsList)`.
+   `FeatureFinder` is the feature-recognition axis — see [`feature-finder.md`](feature-finder.md).
 
-   `LoadMachineFromXmlProp(ctx)` rebuilds the machine from its current XML properties — the
-   apply step after editing `Machine.XMLProp`, for example flipping an `ActiveNode` selector
-   to add or remove a turn table or a tail stock. **Until it is called, the XML and the machine
-   in memory disagree.** Unlike `Machine.LoadFromOperationXml`, which reloads the machine object
-   alone, it also rebuilds everything derived from the machine: the initial machine state, the
-   operation enability, the toolpath and the simulation. See
-   [`../api/tools-machine.md`](../api/tools-machine.md#icamapimachine) for the walkthrough.
+3. **Mutating methods take `ctx`:**
+   - `SetMachine(guid, filePath, typeName, ctx)` assigns a machine to the project (helper
+     `SetMachine(guid, filePath, typeName)`).
+   - `SetOperationTool(operationId, toolId, ctx)` sets the tool of an operation.
+   - `LoadMachineFromXmlProp(ctx)` (helper `LoadMachineFromXmlProp()`) rebuilds the machine from
+     its current XML properties — the apply step after editing `Machine.XMLProp`, for example
+     flipping an `ActiveNode` selector to add or remove a turn table or a tail stock. **Until it is
+     called, the XML and the machine in memory disagree.** Unlike `Machine.LoadFromOperationXml`,
+     which reloads the machine object alone, it also rebuilds everything derived from the machine:
+     the initial machine state, the operation enability, the toolpath and the simulation. See
+     [`../api/tools-machine.md`](../api/tools-machine.md#icamapimachine) for the walkthrough.
 
-3. **`SaveClData`** takes `ICamIpcTechOperationIterator*` (the IPC variant) instead of
-   `ICamApiTechOperationIterator*`.
+4. **`SaveClData(fileName, iterator, ctx)`** and **`SaveCLDataInfo(fileName, iterator, ctx)`**
+   take `ICamIpcTechOperationIterator*` (the IPC variant); nil means all operations enabled for
+   postprocessing, and the file must have the `inpcld` extension. Only `SaveCLDataInfo` returns
+   an `ICamIpcNCMakerCLDataInfo` that can be passed to `NCMaker.GenerateNC` — helper
+   `SaveCLDataInfo(fileName, iteratorCom = null)`. `ProjectHelper.GenerateNCProgram(postProcessorFilePath,
+   outputFolder, ncFileName, settingsXml)` does the whole postprocessing the way the postprocessing
+   window does; see [`nc-simulation.md`](nc-simulation.md).
 
-4. **`RegisterHandler` / `UnregisterHandler`** accept `ICamIpcEventHandler*` and
-   `ICamIpcEventListener*` (rather than `ICamApiEventHandler*` and `IListString*`).
+5. **`RegisterHandler(ident, handler, listener, ctx)` / `UnregisterHandler(ident, ctx)`** accept
+   `ICamIpcEventHandler*` and `ICamIpcEventListener*` (rather than `ICamApiEventHandler*` and an
+   `IListString*` event filter). Helpers: `RegisterHandler(ident, handler, listener)`,
+   `UnregisterHandler(ident)`.
 
-5. **`GetInstanceId()`** — every IPC object exposes `GetInstanceId()` (no ctx needed),
-   which returns the stable IPC object identifier used internally for message routing.
-   CAMAPI objects have no equivalent.
+6. **`GetInstanceId()`** — most IPC objects expose `GetInstanceId()` (no ctx), which returns
+   the IPC object identifier used for message routing. CAMAPI objects have no equivalent.
+   `ICamIpcSnapshot` and `IListCamIpcSnapshot` do not have it.
 
-### IPC-specific event handlers
+7. **Not over IPC:** `SimulationTolerances`.
 
-Two save event handler interfaces exist in CAMIPC, mirroring CAMAPI:
+### IPC event handlers
 
-- `ICamIpcHandlerProjectBeforeSave` — `ProjectBeforeSave(handlerIdent, project)`
-- `ICamIpcHandlerProjectAfterSave`  — `ProjectAfterSave(handlerIdent, project)`
+Register them through `ICamIpcProject.RegisterHandler`; they mirror the CAMAPI handlers:
+
+| Handler interface | Method |
+|---|---|
+| `ICamIpcHandlerProjectBeforeSave` | `ProjectBeforeSave(handlerIdent, project)` |
+| `ICamIpcHandlerProjectAfterSave` | `ProjectAfterSave(handlerIdent, project)` |
+| `ICamIpcHandlerProjectGeometryImported` | `ProjectGeometryImported(handlerIdent, project, files)` — `files` (`IListString`) are the imported file paths |
+| `ICamIpcHandlerProjectNCProgramGenerated` | `ProjectNCProgramGenerated(handlerIdent, project, results)` — `results` (`ICamIpcNCGenerationResults`) hold the NC files |
 
 ---
 
 ## ICamIpcTechnologist
+
+Obtained with `projectCom.Technologist()`.
 
 ### Differences from ICamApiTechnologist
 
@@ -134,6 +183,9 @@ Two save event handler interfaces exist in CAMIPC, mirroring CAMAPI:
    | `CreateOperationFromUserTemplate(userOpId, afterId, out status)` | `CreateOperationFromUserTemplate(userOpId, afterId, ctx)` |
    | `GetOperationById(opId, out status)` | `GetOperationById(opId, ctx)` |
    | `MoveOperation(opId, afterId, out status)` | `MoveOperation(opId, afterId, ctx)` |
+   | `ExportOperation(opId, filePath, out status)` | `ExportOperation(opId, filePath, ctx)` |
+   | `ImportOperation(filePath, afterId, out status)` | `ImportOperation(filePath, afterId, ctx)` → `IListString` |
+   | `CopyOperation(sourceId, afterId, out status)` | `CopyOperation(sourceId, afterId, ctx)` |
 
 2. **`CurrentOperation` is read-only** in CAMIPC (`propertyR`).  To change the
    current operation use the separate procedure:
@@ -148,32 +200,93 @@ Two save event handler interfaces exist in CAMIPC, mirroring CAMAPI:
    ```
    In CAMAPI it is a read-only property `PartAndStageList`.
 
-4. **`OperationTypes`** remains a read-only property on `ICamIpcTechnologist` (no ctx),
-   returning `ICamIpcTechOperationTypeIterator*`.
+4. **`RootOperation`, `OperationTypes`** (`ICamIpcTechOperationTypeIterator*`) and
+   **`OperationCatalogList`** (`ICamIpcOperationCatalogList*`, the IPC mirror of the
+   "New operation" window catalogs, see below) remain read-only properties (no ctx).
 
-5. **`OperationCatalogList`** — read-only property returning `ICamIpcOperationCatalogList*`,
-   the IPC mirror of the "New operation" window catalogs (see below).
+5. **`RegisterHandler(ident, handler, listener, ctx)` / `UnregisterHandler(ident, ctx)`** take the
+   IPC handler and listener, as on `ICamIpcProject` (see [Technology events](#technology-events) below).
+
+6. **Not over IPC:** `ResetToolpathLocked`.
+
+### .NET helper — TechnologistHelper
+
+| Helper | Description |
+|---|---|
+| `RootOperation()` | Root of the operations tree |
+| `GetOperations(mode)` / `EnumerateOperations(mode)` | Iterator / depth-first enumeration of the tree for a `TCamApiReorderingMode` |
+| `EnumerateOperationTypes()` | Operation types available in the technologist |
+| `GetChannelOperations(channelIndex)` | Operations assigned to a simulator channel (by `GetChannelIndex`) |
+| `CreateOperation(typeId, afterId, protoId)` | Create an operation |
+| `GetOperationById(id)`, `MoveOperation(id, afterId)` | Find / move an operation. Pass the root operation id as `afterId` to make it the first one; the id of the last operation inside a group to place it into that group |
+| `ExportOperation(id, filePath)` | Save the operation with its sub-tree to an `.eop` file |
+| `ImportOperation(filePath, afterId = "")` | Insert the operations of an `.eop` file; empty `afterId` appends them to the end; returns the ids of the inserted operations |
+| `CopyOperation(sourceId, afterId = "")` | Copy-paste an operation with its sub-tree; empty `afterId` inserts the copy right after the source, the root id makes it the first one |
+| `ResetAllOperationsToolpath()` | Drop the toolpath of every operation |
+| `CalculateAllOperationsToolpath(calcLinks)` / `…Async(calcLinks)` / `…Sync(appCom, calcLinks, timeoutMs, pollMs)` | See [Calculating toolpaths over IPC](#calculating-toolpaths-over-ipc) |
+| `OperationCatalogList()` | Operation catalogs |
+| `RegisterHandler(ident, handler, listener)` / `UnregisterHandler(ident)` | Technology events |
+
+There is no helper for `CurrentOperation`, `GetPartAndStageList`, `CreatePart`,
+`CreateSetupStage`, the `Delete…` methods or `CreateOperationFromUserTemplate` — call them raw.
+
+### Calculating toolpaths over IPC
+
+- `CalculateAllOperationsToolpath(calcLinks)` blocks until the calculation is over. The helper
+  sets `ExecuteSettings.ThreadHandle = 1`, so the calculation runs in a worker thread of ENCY,
+  not in its main one.
+- A blocking call holds the IPC connection of the application. An operation that makes machine
+  CLData waits inside the calculation for frames the application has yet to send, and an
+  application that reads operations in a synchronous `ToolpathCalculated` handler calls ENCY
+  while ENCY waits for it. Both need the asynchronous form:
+  - `CalculateAllOperationsToolpathAsync(calcLinks)` sends the call with
+    `ExecuteSettings.Timeout = -1`: ENCY queues the command and answers at once. How it ended
+    comes separately, through `ApplicationHelper.WaitForAsyncWork` (after `StartAsyncWork`).
+  - `CalculateAllOperationsToolpathSync(appCom, calcLinks, timeoutMs = 600000, pollMs = 200)`
+    does the whole round: starts the asynchronous work listener if it is not started, sends the
+    call asynchronously, polls `ApplicationHelper.IsBusy` and reads the verdict; throws
+    `TimeoutException` when ENCY is still busy after `timeoutMs`.
+- A calculation that **crashed** throws. An operation that simply did not compute — no geometry,
+  no tool, out of limits — is marked as failed inside the project and the calculation as a whole
+  ends normally: a call that returned means "did not crash", not "the toolpath is there". Read
+  `opCom.Calculated()` of each operation.
 
 ### Operation catalogs — ICamIpcOperationCatalogList
 
 IPC mirror of the CAMAPI operation catalog tree ([`../api/project.md`](../api/project.md#icamapioperationcatalog--new-operation-window-catalogs)). The tree-walking and mutation methods take `ctx`; scalar properties do not:
 
-- `ICamIpcOperationCatalogList` — `Count`, `Catalog[i]`; `BeginUpdate(ctx)`/`EndUpdate(ctx)` batch, `CreateCatalog(name, ctx)`, `DeleteCatalog(catalog, ctx)`, `Import(zip, ctx)`, `Export(catalog, zip, ctx)`.
+- `ICamIpcOperationCatalogList` — `Count`, `Catalog[i]`; `BeginUpdate(ctx)`/`EndUpdate(ctx)` batch, `CreateCatalog(name, ctx)` (a copy of the active catalog), `DeleteCatalog(catalog, ctx)`, `Import(zip, ctx)`, `Export(catalog, zip, ctx)`. In CAMAPI `BeginUpdate` takes nothing.
 - `ICamIpcOperationCatalog` — `Id`, `Name` (RW), `IsActive` (RW, set true to activate); `GetItems(ctx)`, `FindOperation(typeId, ctx)`, `AddGroup(parent, index, caption, ctx)`, `MoveItem(item, newParent, index, ctx)`, `DeleteItem(item, ctx)`.
-- `ICamIpcOperationCatalogItem` — `Id`, `Kind` (`TCamApiOperationCatalogItemKind`), `Caption` (RW), `Visible` (RW), `Parent`, `Order`; cast to `ICamIpcOperationCatalogGroup` (`IconFile`) or `ICamIpcOperationCatalogOperation` (`TypeId`, `IsUserOperation`) by `Kind` via `AsInstanceOf`.
+- `ICamIpcOperationCatalogItem` — `Id`, `Kind` (`TCamApiOperationCatalogItemKind`), `Caption` (RW), `Visible` (RW), `Parent`, `Order`; cast to `ICamIpcOperationCatalogGroup` (`IconFile`, RW) or `ICamIpcOperationCatalogOperation` (`TypeId`, `IsUserOperation`) by `Kind` via `AsInstanceOf`.
 - `ICamIpcOperationCatalogItemIterator` — `Next`, `Current`, `Reset`.
 
 All add `GetInstanceId()`.
 
-### IPC event handler
+Helpers: `OperationCatalogListHelper` (`Count()`, `Catalog(i)`, `EnumerateCatalogs()`,
+`BeginUpdate()`, `EndUpdate()`, `CreateCatalog(name)`, `DeleteCatalog(catalogCom)`,
+`Import(filePath)`, `Export(catalogCom, filePath)`), `OperationCatalogHelper` (`Id()`, `Name()`,
+`SetName(value)`, `IsActive()`, `Activate()`, `EnumerateItems()`, `FindOperation(typeId)`,
+`AddGroup(…)`, `MoveItem(…)`, `DeleteItem(itemCom)`), `OperationCatalogItemHelper` (`Id()`,
+`Kind()`, `Caption()`/`SetCaption()`, `Visible()`/`SetVisible()`, `Parent()`, `Order()`,
+`AsGroup()`, `AsOperation()`, `IconFile()`/`SetIconFile()`, `TypeId()`, `IsUserOperation()`).
 
-`ICamIpcHandlerTechnologistOperationAdded` — fires after a new operation is added:
+### Technology events
 
-```
-OperationAdded(handlerIdent, operation: ICamIpcTechOperation*)
-```
+Register them through `ICamIpcTechnologist.RegisterHandler`:
 
-The CAMAPI equivalent is `ICamApiHandlerTechnologistOperationAdded`.
+| Handler interface | Method |
+|---|---|
+| `ICamIpcHandlerTechnologistOperationAdded` | `OperationAdded(handlerIdent, operation: ICamIpcTechOperation*)` — right after a new operation is added |
+| `ICamIpcHandlerTechnologistToolpathCalculated` | `ToolpathCalculated(handlerIdent, operation: ICamIpcTechOperation*)` — right after the body toolpath of any operation of the technology is (re)computed |
+
+The CAMAPI equivalents are `ICamApiHandlerTechnologistOperationAdded` and
+`ICamApiHandlerTechnologistToolpathCalculated`.
+
+`ToolpathCalculated` takes **only a synchronous handler**: `ICamIpcEventHandler.GetTimeOut` of its
+interface must return 0 or more (-1 means asynchronous, the default; 0 means wait without a
+limit), otherwise the registration fails. Calls of a synchronous handler to ENCY wait while the
+application waits for a blocking call of its own, so an application that reads the operation in
+the handler calculates asynchronously — `CalculateAllOperationsToolpathSync`.
 
 ---
 
@@ -181,7 +294,7 @@ The CAMAPI equivalent is `ICamApiHandlerTechnologistOperationAdded`.
 
 ### Differences from ICamApiTechOperation
 
-1. **All status-flag accessors are functions with `ctx`** (rather than properties):
+1. **Status-flag accessors are functions with `ctx`** (rather than properties):
 
    | CAMAPI property | CAMIPC function |
    |---|---|
@@ -202,9 +315,19 @@ The CAMAPI equivalent is `ICamApiHandlerTechnologistOperationAdded`.
    | `IsMachiningResultCalculated` | `GetIsMachiningResultCalculated(ctx)` |
    | `IsError` | `GetIsError(ctx)` |
    | `NeedDeleteChips` | `GetNeedDeleteChips(ctx)` |
+   | `ChannelIndex` | `GetChannelIndex(ctx)` |
 
-2. **`XMLProp`** returns `ICamIpcXmlPropPointer*` instead of `IST_XMLPropPointer*`.
-   The property-accessor surface (`Bol`, `Int`, `Flt`, `Str`, `Arr`) is the same.
+   Helpers exist only for `Id()`, `Calculated()`, `GetNeedDeleteChips()` and `ChannelIndex()`;
+   read the others raw: `opCom.Invoke(op => op.GetName(ref ctx))`.
+
+2. **`XMLProp`** returns `ICamIpcXmlPropPointer*` instead of `IST_XMLPropPointer*`. Its indexed
+   accessors (`Flt`, `Int`, `Bol`, `Str`, `Ptr`, `Arr`, `CStr`, `PropExists`) mirror the CAMAPI
+   ones; it also has ctx-taking `GetFloat`/`SetFloat`, `GetInteger`/`SetInteger`,
+   `GetBoolean`/`SetBoolean`, `GetString`/`SetString`, `GetCalculatedString`, `GetPointer`,
+   `GetArray` that report a missing property as an error. The helpers `Flt(name)`/`SetFlt(name, v)`,
+   `Int`/`SetInt`, `Bol`/`SetBol`, `Str`/`SetStr`, `Ptr`, `Arr`, `CStr` use those and throw;
+   their `ignoreMissing` overloads skip a missing property. See
+   [`application.md`](application.md#icamipcxmlproppointer--icamipcxmlproparray).
 
 3. **`LoadFromXmlProp` / `SaveToXmlProp`** accept / return `ICamIpcXmlPropPointer*`
    and take `ctx`:
@@ -213,46 +336,84 @@ The CAMAPI equivalent is `ICamApiHandlerTechnologistOperationAdded`.
    SaveToXmlProp(ctx) → ICamIpcXmlPropPointer*
    ```
 
-4. **`ToolChanged` event handler** (`ICamIpcHandlerTechOperationToolChanged`) gains an
-   extra parameter compared to CAMAPI:
-   ```
-   ToolChanged(tool: ICamIpcMachiningTool*, justPropertyChange: boolean)
-   ```
-   `justPropertyChange = true` means only a property on the existing tool changed (the
-   tool itself was not replaced).  The CAMAPI handler does not have this parameter.
-
-5. **Properties that remain as properties (no ctx):**
+4. **Properties that remain as properties (no ctx):**
    `XMLProp`, `Machine`, `WorkpieceCoordinateSystem`, `MachineConfiguration`,
    `ApproachRule` (RW), `ReturnRule` (RW), `ModelFormerJobAssignment`,
    `ModelFormerPart`, `ModelFormerWorkpiece`, `ModelFormerRestrictions`,
-   `ModelFormerFixtures`.
+   `ModelFormerFixtures`, `ModelFormerHoles`, `McdTree`, `RecoveryMcdTree`, `UserParameters`.
+
+5. **Functions with `ctx` that return the value** (CAMAPI returns it through an `out` parameter
+   or a property):
+   - `GetTimeStatistics(ctx)`, `GetBlocksStatistics(ctx)`, `GetLengthStatistics(ctx)`,
+     `GetVolumeStatistics(ctx)` → `TCamApiTechOperation…Statistics` (helpers of the same names).
+   - `GetRedundantAxesOptimizer(ctx)` → `ICamIpcRedundantAxesOptimizer*`.
+   - `InitMachineEvaluator(evaluator: ICamIpcMachineEvaluator*, ctx)` — set the evaluator to the
+     state of this operation (axes, flips, robot mode, setup coordinate system, external axes)
+     before solving with `CalcNextPos5D`; helper `InitMachineEvaluator(evalCom)`.
+   - The custom approach/return members — see [below](#custom-approachreturn-over-ipc).
 
 6. **Missing in CAMIPC vs CAMAPI:**
-   - `OperationType` (type-id string) — not exposed on `ICamIpcTechOperation`
-   - `IsGroup`
-   - `FullName`
-   - `Units`
-   - `LCS`
+   - `OperationType` (type-id string), `IsGroup`, `Notes`, `FullName`, `Units`, `LCS`
    - `PartIndex` / `SetupStageIndex`
-   - `Technologist` (back-reference)
-   - `InitMachineEvaluator`
-   - `GetPropIterator`
-   - `OperationTag`
+   - `Technologist` (back-reference), `ToolEntity`
+   - `GetPropIterator`, `OperationTag`
+   - `HasToolpath`, `ExportToolpath`, `GetParentOperation` / `GetFirstChildOperation` /
+     `GetNextSiblingOperation`
+   - Feeds (`GetFeedValue`, `SetFeedValue`, `SetFeedOutputMeasurement`), coolant tubes,
+     spindle state and its setters, `GetStocks`
+   - `ResetToolpathLocked`, `ApproachCalculated`, `ReturnCalculated`, `GetOperationDefaults`,
+     `RevertToCalculatedInputs` and the related revert members, `UsesCSType`
+   - `RegisterHandler` / `UnregisterHandler`
 
    These are available in-process only via `ICamApiTechOperation`.
+
+### Model formers — the workpiece
+
+The `ModelFormer…` properties return `ICamIpcModelFormer*` (CAMAPI: `ICamApiModelFormer*`);
+helpers `ModelFormerJobAssignment()`, `ModelFormerPart()`, `ModelFormerWorkpiece()`,
+`ModelFormerRestrictions()`, `ModelFormerFixtures()`, `ModelFormerHoles()`.
+
+- **`ModelFormerWorkpiece` is the workpiece** (the stock) of the operation;
+  `ModelFormerPart` is the part, `ModelFormerJobAssignment` the job assignment,
+  `ModelFormerRestrictions` the restrictions, `ModelFormerFixtures` the fixtures.
+- `ModelFormerHoles` holds the plunge points: pre-drilled holes the tool enters the material
+  through instead of the plunge strategy of the operation; holes are added through
+  `ICamIpcModelFormerWithHoles`. It is nil (a null wrapper) when the operation does not take
+  plunge points; the holes of drilling operations are their job assignment.
+- **No bounding box over IPC.** `ICamIpcModelFormer` has no counterpart of the CAMAPI
+  `ICamApiModelFormer.GetBoundingBox(lcs)`, which gives the workpiece box in-process.
+
+The model former interfaces themselves are described in
+[`nc-simulation.md`](nc-simulation.md#icamipcmodelformer-family--geometry-model-assignment-ipc).
+
+### .NET helper — TechOperationHelper
+
+`Id()`, `Calculated()`, `GetNeedDeleteChips()`, `ChannelIndex()`, the six `ModelFormer…()`
+helpers, `MachineConfiguration()`, `McdTree()`, `RecoveryMcdTree()`, `GetUserParameters()`,
+`GetRedundantAxesOptimizer()`, `InitMachineEvaluator(evalCom)`, `GetTimeStatistics()`,
+`GetBlocksStatistics()`, `GetLengthStatistics()`, `GetVolumeStatistics()`, `GetApproachRule()`,
+`GetReturnRule()`, `GetApproachIsCustom()`, `GetReturnIsCustom()`, `ApplyApproachRuleAsCustom()`,
+`ApplyReturnRuleAsCustom()`. `TechOperationWithGCodeHelper.AsWithGCode()` — see below.
 
 ### IPC event handlers on ICamIpcTechOperation
 
 | Handler interface | Event | Difference from CAMAPI |
 |---|---|---|
-| `ICamIpcHandlerTechOperationInitModelFormers` | Model formers initialised | Parameter type is `IUnknown*` instead of `ICamApiModelFormer*` |
-| `ICamIpcHandlerTechOperationLoadFromXmlProp` | Properties loaded from XML | Uses `IST_XmlPropPointer*` (same type name as CAMAPI) |
-| `ICamIpcHandlerTechOperationSaveToXmlProp` | Properties saved to XML | Uses `IST_XmlPropPointer*` |
-| `ICamIpcHandlerTechOperationToolChanged` | Tool changed | Extra `justPropertyChange: boolean` parameter |
-| `ICamIpcHandlerTechOperationToolpathCalculated` | Body toolpath (re)computed | Receives only `operation` — no `handlerIdent` parameter, unlike the CAMAPI handler |
+| `ICamIpcHandlerTechOperationInitModelFormers` | `InitModelFormers(modelFormer)` — model formers initialised | Parameter type is `IUnknown*` instead of `ICamApiModelFormer*` |
+| `ICamIpcHandlerTechOperationLoadFromXmlProp` | `LoadFromXmlProp(xmlProp)` — properties loaded from XML | Uses `IST_XMLPropPointer*` (same type as CAMAPI, not `ICamIpcXmlPropPointer*`) |
+| `ICamIpcHandlerTechOperationSaveToXmlProp` | `SaveToXmlProp(xmlProp)` — properties saved to XML | Uses `IST_XMLPropPointer*` |
+| `ICamIpcHandlerTechOperationToolChanged` | `ToolChanged(tool: ICamIpcMachiningTool*, justPropertyChange: boolean)` — tool changed | No `handlerIdent` parameter; extra `justPropertyChange` |
+| `ICamIpcHandlerTechOperationToolpathCalculated` | `ToolpathCalculated(operation)` — body toolpath (re)computed | Receives only `operation` — no `handlerIdent` parameter, unlike the CAMAPI handler |
+
+`justPropertyChange = true` means only a property on the existing tool changed (the tool itself
+was not replaced).
 
 `ToolpathCalculated` fires only on a real **body** recompute — not for link/approach
 recomputes, and not when a locked operation keeps its frozen toolpath.
+
+`ICamIpcTechOperation` has no `RegisterHandler`. To follow toolpath recomputes from an IPC
+client, register `ICamIpcHandlerTechnologistToolpathCalculated` on the
+[technologist](#technology-events).
 
 ### Custom approach/return over IPC
 
@@ -264,24 +425,28 @@ but wired differently — worth reading even if you know the in-process API:
 | `GetApproachRuleIsCustom(out rule)` — one call returns the flag *and* a seeded rule | `GetApproachRule(ctx)` and `GetApproachIsCustom(ctx)` — **two separate calls** |
 | `SetApproachRuleIsCustom(rule)` — takes the rule you built | `ApplyApproachRuleAsCustom(ctx)` — **no argument**; persists the live list |
 
+The return side mirrors it: `GetReturnRule(ctx)`, `GetReturnIsCustom(ctx)`,
+`ApplyReturnRuleAsCustom(ctx)`.
+
 Over IPC the rule object is **live over the operation**: mutate its commands in place, then
 call `ApplyApproachRuleAsCustom` / `ApplyReturnRuleAsCustom` to commit. There is nothing to
 pass back, because the rule you edited *is* the operation's list.
 
-```
-rule := operation.GetApproachRule(ctx)
-cmd  := rule.AddCommand(0, ctx)          // 0 = aprtGoto
-cmd.SetAxisValue(2, 50.0, ctx)           // Z = 50
-cmd.SetAxisAuto(0, ctx)                  // X from the operation's final position
-operation.ApplyApproachRuleAsCustom(ctx) // commit
+```csharp
+using var ruleCom = operationCom.GetApproachRule();
+using var cmdCom  = ruleCom.AddCommand((int)TCamApiApproachReturnPositionType.aprtGoto);
+cmdCom.SetAxisValue(2, 50.0);                 // Z = 50
+cmdCom.SetAxisAuto(0);                        // X from the operation's final position
+operationCom.ApplyApproachRuleAsCustom();     // commit
 ```
 
 `ICamIpcApproachReturnRule`: `GetCommandCount`, `GetCommand(index)`,
-`AddCommand(positionType)`, `DeleteCommand(index)`, `Clear`.
+`AddCommand(positionType)`, `DeleteCommand(index)`, `Clear` — all with `ctx`. Helpers:
+`CommandCount()`, `GetCommand(index)`, `AddCommand(positionType)`, `DeleteCommand(index)`, `Clear()`.
 
 `ICamIpcApproachReturnCommand`: `GetPositionType` / `SetPositionType`, `GetAxisCount`, and
 per-axis `GetAxisId`, `GetAxisKind`, `GetAxisMode`, `GetAxisValue`, `SetAxisValue`,
-`SetAxisAuto`, `SetAxisUnset`.
+`SetAxisAuto`, `SetAxisUnset` — all with `ctx`. Helpers keep the names, except `AxisCount()`.
 
 > **Position type, axis mode and axis kind are plain `integer` over IPC**, not enums — pass
 > and compare the ordinals of `TCamApiApproachReturnPositionType`,
@@ -290,6 +455,52 @@ per-axis `GetAxisId`, `GetAxisKind`, `GetAxisMode`, `GetAxisValue`, `SetAxisValu
 
 > `SetPositionType` rebuilds the command's axis set, so set it before the axis values and
 > re-read `GetAxisCount` afterwards.
+
+### MCD tree
+
+`McdTree` / `RecoveryMcdTree` (properties; nil when the operation is not calculated or the
+recovery toolpath is not available) return `ICamIpcMcdTree`. Over IPC everything takes `ctx`:
+`ICamIpcMcdTree.GetNodes(ctx)`; `ICamIpcMcdNodeIterator.MoveToChild(ctx)`, `MoveToSibling(ctx)`,
+`MoveToParent(ctx)`, `Current(ctx)`, `Reset(ctx)`; `ICamIpcMcdNode.GetCaption(ctx)`,
+`GetInfo(ctx)`, `GetIsError(ctx)` (CAMAPI: properties `Caption`, `Info`, `IsError`). Helpers:
+`McdTreeHelper.GetNodes()`, `McdNodeIteratorHelper.AsEnumerable()`, `McdNodeHelper.Caption()`,
+`Info()`, `IsError()`. Semantics: [`../api/project.md`](../api/project.md#mcd-tree-machine-side-cldata).
+
+### User parameters
+
+`UserParameters` is a property over IPC (CAMAPI: `GetUserParameters(out status)`), returning
+`ICamIpcUserParametersList`: `GetCount(ctx)`, `GetItem(index, ctx)`, `FindByName(name, ctx)`
+(nil if absent), `IndexOf(name, ctx)` (-1 if absent), `Add(name, value, comment, ctx)` (updates
+an existing name), `Delete(name, ctx)` (false if absent). `ICamIpcUserParameter`:
+`GetName(ctx)`, `GetValue(ctx)`/`SetValue(value, ctx)`, `GetComment(ctx)`/`SetComment(value, ctx)`.
+Helpers: `opCom.GetUserParameters()`; list `Count()`, `GetItem(i)`, `FindByName(name)`,
+`IndexOf(name)`, `Add(name, value, comment)`, `Delete(name)`; parameter `Name()`, `Value()`,
+`SetValue(v)`, `Comment()`, `SetComment(v)`.
+
+### Redundant axes optimizer — ICamIpcRedundantAxesOptimizer
+
+Same members as `ICamApiRedundantAxesOptimizer`
+([`../api/project.md`](../api/project.md#redundant-axes-optimizer--icamapiredundantaxesoptimizer)):
+the settings (`Resolution`, `Step`, `StepFromToolDiameter`, `CheckCollisions`, `CheckWorkpiece`,
+`CheckPart`, `CheckJointLinks`, `SafeDistanceX`, `SafeDistanceY`) and `AxisCount`, `CurrentAxis`,
+`HasMap`, `GraphPointCount` are properties; `GetAxisName(i, ctx)`, `SelectAxis(i, ctx)`,
+`BuildMap(ctx)`, `BuildGraph(ctx)`, `UpdateToolpath(ctx)`, `GetMapInfo(ctx)`, `GetMapRow(row, ctx)`,
+`GetMapZone(row, zone, ctx)`, `GetGraphPoint(i, ctx)` take `ctx` and return the struct directly.
+`GetMapRow` brings the zones of the row with it; `GetMapZone` of that row reads them without
+another request. After the project has changed the object no longer works — take it from the
+operation again. `RedundantAxesOptimizerHelper` names every property accessor `Get…`/`Set…`
+(`GetResolution()`, `SetStep(v)`, `GetCurrentAxis()`, …) and adds `BuildMap()`, `BuildGraph()`,
+`UpdateToolpath()`, `HasMap()`, `GetMapInfo()`, `GetMapRow(row)`, `GetMapZone(row, zone)`,
+`GetGraphPointCount()`, `GetGraphPoint(i)`.
+
+### G-code based operations — ICamIpcTechOperationWithGCode
+
+Implemented only by the G-code based milling and turning operations; query it from
+`ICamIpcTechOperation` — `opCom.AsWithGCode()` gives a null wrapper for any other operation.
+`LoadNCProgramFile(fileName, ctx)`, `GetInterpreterFilePath(ctx)` (CAMAPI: property
+`InterpreterFilePath`), `SetInterpreterFilePath(filePath, ctx)`. Helpers: `LoadNCProgramFile(fileName)`,
+`InterpreterFilePath()`, `SetInterpreterFilePath(filePath)`. Semantics:
+[`../api/project.md`](../api/project.md#g-code-based-operations--icamapitechoperationwithgcode).
 
 ---
 
@@ -307,8 +518,19 @@ Current(ctx)       → ICamIpcTechOperation*
 Reset(ctx)
 ```
 
-There is no `OperationsFilter` property on `ICamIpcTechOperationIterator` (the filter
-mechanism is CAMAPI-only).
+There is no `OperationsFilter` property (the custom `ICamApiTechOperationIteratorFilter` is
+CAMAPI-only). Instead, `SetNCProgramOperationsFilter(enabled, ctx)` makes the iterator walk only
+the operations included in the NC program, as the postprocessing window does; groups are
+always iterated to. Pass false to iterate over every operation again.
+
+Helpers: `AsEnumerable()` (depth-first), `SetNCProgramOperationsFilter(enabled)`.
+
+---
+
+## ICamIpcTechOperationType / ICamIpcTechOperationTypeIterator
+
+Same members as CAMAPI — `Id`, `Caption`, `DeclarationXmlFilePath`; iterator `Next`, `Current`,
+`Reset` (no ctx) — plus `GetInstanceId()`. Helper: `technologistCom.EnumerateOperationTypes()`.
 
 ---
 
@@ -320,11 +542,12 @@ Both accessors take `ctx` in the IPC variant:
 
 | CAMAPI property | CAMIPC function |
 |---|---|
-| `CreationTime` | `GetCreationTime(ctx)` |
+| `CreationTime` | `GetCreationTime(ctx)` → `FileTime` |
 | `IsAuto` | `GetIsAuto(ctx)` |
 
 `IListCamIpcSnapshot` has the same shape as `IListCamApiSnapshot` (`Get`, `Count`,
-`Add`, `Remove`, `RemoveAt`) but returns `ICamIpcSnapshot*` items.
+`Add`, `Remove`, `RemoveAt`) but returns `ICamIpcSnapshot*` items. Neither interface has
+`GetInstanceId()`. Helper: `projectCom.Snapshots()`.
 
 ---
 
@@ -332,77 +555,97 @@ Both accessors take `ctx` in the IPC variant:
 
 ### Differences from CAMAPI counterparts
 
-All mutating methods on `ICamIpcSetupStage` take `ctx`:
+All four add `GetInstanceId()`; there are no helpers — use `InvokeAndWrap`.
+
+`ICamIpcSetupStage` (`SetupStageIndex`, `Machine`) has one mutating method, which takes `ctx`:
 ```
 SetToolConnector(toolId, connectorId, ctx)
 ```
 
-`ICamIpcPart`, `ICamIpcPartStage`, and `ICamIpcPartAndStageList` expose the same
-properties as their CAMAPI equivalents but gain `GetInstanceId()`.
+`ICamIpcPart` has `PartIndex` and `ExternalID` (RW); it does **not** expose
+`PrototypePartIndex` or `IsPartCopy` (CAMAPI only).
 
-`ICamIpcPart` does **not** expose `PrototypePartIndex` or `IsPartCopy` (CAMAPI only).
+`ICamIpcPartStage` has `SetupStageIndex`, `PartIndex`, `WorkpieceCoordinateSystem`
+(`ICamIpcWorkpieceCoordinateSystem*`), `WorkpieceSetup` (`ICamIpcWorkpieceSetup*`) and `Machine`.
 
-`ICamIpcPartAndStageList.GetPartStage` has no `ctx` parameter (it is a lightweight
-local look-up).
+`ICamIpcPartAndStageList` has `SetupStagesCount`, `SetupStage[i]`, `PartsCount`, `Part[i]` and
+`GetPartStage(partIndex, setupStageIndex)`, which has no `ctx` parameter.
 
 ---
 
 ## ICamIpcUserTechOperationInfo / ICamIpcUserTechOperationList
 
+The list is `ICamIpcApplication.UserTechOperationList` — helper `applicationCom.UserTechOperationList()`.
+
 ### Differences from CAMAPI counterparts
 
-`ICamIpcUserTechOperationInfo.XMLProp` returns `ICamIpcXmlPropPointer*` instead of
-`IST_XMLPropPointer*`. It also adds the read-only `BaseOperationTypeId` property (same value as `ICamIpcTechOperationType.Id`), mirroring the CAMAPI addition.
+`ICamIpcUserTechOperationInfo` has `GUID`, `Caption` (RW), `XMLProp` (RW) and
+`BaseOperationTypeId`. `XMLProp` is `ICamIpcXmlPropPointer*` instead of `IST_XMLPropPointer*`;
+the reference to the base operation XML is in `Arr['RefOperations'][0]`. `BaseOperationTypeId`
+(read-only) is the id of the base operation type, the same value as `ICamIpcTechOperationType.Id`.
 
-Mutating list operations take `ctx`:
+`ICamIpcUserTechOperationList` keeps `Item[guid]`, `ItemIds` and `CreateInstance()` without
+`ctx`; the mutating list operations take `ctx`:
 
 | CAMAPI | CAMIPC |
 |---|---|
 | `Remove(guid, out status)` | `Remove(guid, ctx)` |
 | `AddFromFile(file, out status)` | `AddFromFile(file, ctx)` |
-| `AddFromOp(caption, op, out status)` | `AddFromOp(caption, op, ctx)` |
+| `AddFromOp(caption, op, out status)` | `AddFromOp(caption, op: ICamIpcTechOperation*, ctx)` |
 
 ---
 
-## Async vs sync
+## Synchronous and asynchronous calls
 
-All CAMIPC methods are **synchronous from the caller's perspective** — the .NET helper
-and the underlying IPC transport handle serialisation.  The `TExecuteContext` may carry
-a cancellation signal, but the call does not return until the remote side has completed
-or faulted.
-
-There is no callback-based async pattern in the current CAMIPC surface for the
-Project/Technologist domain.
+- By default an IPC call returns when ENCY has executed it or the timeout ran out
+  (`ExecuteSettings.Timeout`, 0 = the ENCY default). `ExecuteSettings.ThreadHandle` selects the
+  thread inside ENCY (0 = main).
+- `ExecuteSettings.Timeout = -1` sends the call asynchronously: ENCY queues the command and
+  answers at once, and the verdict comes through the asynchronous work of the application
+  (`ApplicationHelper.StartAsyncWork`, `WaitForAsyncWork`, `IsBusy`). In this domain the helpers
+  use it for the toolpath calculation — see
+  [Calculating toolpaths over IPC](#calculating-toolpaths-over-ipc).
+- Events (`RegisterHandler`) come to the application through its `ICamIpcEventListener`;
+  `ICamIpcEventHandler.GetTimeOut` decides whether ENCY waits for the handler (-1 asynchronous,
+  the default; 0 without a limit; a positive value in milliseconds). See
+  [`connection.md`](connection.md#icamipceventlistener--subscribing-to-ency-events).
 
 ---
 
 ## Concise usage example
 
-The code pattern for IPC is identical to CAMAPI at the helper level.  The same
-`ComWrapper<T>` idiom applies; just use the IPC-typed interfaces:
+The helpers hide the context; members without a helper are called raw:
 
 ```csharp
-// Both lines look the same — the IPC context is managed inside ComWrapper
-using var projectCom      = applicationCom.GetActiveProject();          // ICamIpcProject
-using var technologistCom = projectCom.InvokeAndWrap(p => p.GetTechnologist(ctx));
+using var projectCom      = applicationCom.Project();          // ComWrapper<ICamIpcProject>
+using var technologistCom = projectCom.Technologist();
 
-// Create an operation
-using var opCom = technologistCom.InvokeAndWrap(tech =>
-    tech.CreateOperation("TSTWaterlineOp", afterOpId, "", ctx));
+// Create an operation right after the root
+using var rootCom = technologistCom.RootOperation();
+using var opCom   = technologistCom.CreateOperation("HoleMachiningOp", rootCom.Id(), "");
 
-// Read a property (uses ctx internally)
-string name = opCom.Invoke(op => op.GetName(ctx));
+// A member without a helper: raw call with a context
+var ctx = new TExecuteContext();
+string name = opCom.Invoke(op => op.GetName(ref ctx));
+if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+    throw new Exception(ctx.ResultStatus.Description);
 
-// Write XML properties (XMLProp property has no ctx; accessor calls do)
+// XML properties: XMLProp is a property (no ctx); the accessor helpers throw on a missing name.
+// The indexed form works too: xmlPropCom.Invoke(xp => xp.Str["DrillingType"] = "HolePocketing");
 using var xmlPropCom = opCom.InvokeAndWrap(op => op.XMLProp);
-xmlPropCom.Invoke(xp =>
-{
-    xp.Bol["Roughing"] = true;
-    xp.Flt["RoughingStep"] = 10.0;
-});
+xmlPropCom.SetStr("DrillingType", "HolePocketing");
+
+// Calculate everything and check the result per operation
+technologistCom.CalculateAllOperationsToolpath(true);
+bool calculated = opCom.Calculated();
 ```
 
-For complete working examples using CAMAPI (which share the same helper pattern), see:
+Complete IPC example (a standalone application that builds a project, creates operations,
+calculates and postprocesses them):
+- [`../../ApplicationNet/FullWorkflow3DProject/project/main/TechnologyHelper.cs`](../../ApplicationNet/FullWorkflow3DProject/project/main/TechnologyHelper.cs)
+- [`../../ApplicationNet/CreateOperations/project/main/MainWindow.xaml.cs`](../../ApplicationNet/CreateOperations/project/main/MainWindow.xaml.cs)
+
+In-process CAMAPI examples with the same structure:
 - [`../api/project.md`](../api/project.md) — shared concepts and full examples
 - [`../../FullWorkflow/FullWorkflow3DProject/project/main/TechnologyHelper.cs`](../../FullWorkflow/FullWorkflow3DProject/project/main/TechnologyHelper.cs)
 - [`../../Technologist/Operation/CreateUserOperationNet/project/main/ExtensionCreateUserOperation.cs`](../../Technologist/Operation/CreateUserOperationNet/project/main/ExtensionCreateUserOperation.cs)

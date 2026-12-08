@@ -2,7 +2,7 @@
 
 This page covers three specialised IPC interface groups that go beyond the core `ICamIpcApplication` API: cloud project integration, functional test automation, and PLM connection management.
 
-All three follow the same general pattern as the core IPC layer: obtain the interface through `ICamIpcApplication` (or a cast thereof), pass `ref TExecuteContext` on every call, and check `ResultStatus` afterwards.
+All three follow the same general pattern as the core IPC layer: obtain the interface through `ICamIpcApplication` (or a cast thereof), pass `ref TExecuteContext` on every call, and check `ResultStatus` afterwards. Only the PLM manager has a .NET helper (the accessor `appCom.PLMManager()`); the other members are called raw, as below. Connecting and `TExecuteContext` are covered in [connection.md](connection.md).
 
 ---
 
@@ -34,15 +34,15 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 
 ### ICloudsIpcProject
 
-`ICloudsIpcProject` provides write-only setters that push state from the cloud service into ENCY's UI:
+`ICloudsIpcProject` provides write-only setters that push state from the cloud service into ENCY:
 
 | Method | Description |
 |---|---|
 | `SetPid(pid, ctx)` | Registers the PID of the cloud client process with ENCY |
-| `SetIsShared(isShared, ctx)` | Marks the project as shared (or not) in ENCY's title bar and toolbar |
+| `SetIsShared(isShared, ctx)` | Marks the project as shared (or not) |
 | `SetIsOutdated(isOutdated, ctx)` | Signals that a newer version is available on the cloud server |
-| `SetHasNewMessages(hasNew, ctx)` | Triggers the "new chat messages" indicator in ENCY's UI |
-| `SetLastUpdateTime(fileTime, ctx)` | Updates the "last synced" timestamp displayed in ENCY |
+| `SetHasNewMessages(hasNewMessages, ctx)` | Signals that the project has new messages in its chat |
+| `SetLastUpdateTime(lastUpdateTime, ctx)` | Sets the last update time of the cloud project (`FILETIME`) |
 
 ```csharp
 var ctx = new TExecuteContext();
@@ -64,7 +64,7 @@ cloudProjectCom.Invoke(p => p.SetIsOutdated(true, ref ctx));
 
 Defined in: `CAMIPC.FunctionalTest.idl`
 
-`IIpcFunctionalTest` exposes the operations needed to drive ENCY's built-in functional test infrastructure from an external .NET test harness. It allows loading projects, running scenarios defined in `.stjob` files, running toolpath simulation, comparing output against reference ("etalon") files, and generating new reference files.
+`IIpcFunctionalTest` exposes the operations needed to drive ENCY's built-in functional test infrastructure from an external .NET test harness. It allows starting a new project, importing files, running scenarios defined in `.stjob` files, running toolpath simulation, comparing output against reference ("etalon") files, and generating new reference files. Most of its members carry no comment in the IDL; the descriptions below follow their names.
 
 ### Obtaining IIpcFunctionalTest
 
@@ -83,13 +83,13 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 ### IIpcFunctionalTest API
 
 ```csharp
-// Prepare a clean project state
+// Close the current project without saving and load a new empty one
 testCom.Invoke(t => t.NewProject(ref ctx));
 
-// Import a geometry or project file
+// Import a file
 testCom.Invoke(t => t.Import(@"C:\TestData\Part1.igs", ref ctx));
 
-// Run a .stjob scenario file (contains scripted operations, toolpath generation, etc.)
+// Run the scenario of a .stjob file
 testCom.Invoke(t => t.Run(@"C:\TestData\Scenarios\FaceMilling.stjob", ref ctx));
 if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
     throw new Exception("Scenario failed: " + ctx.ResultStatus.Description);
@@ -111,14 +111,14 @@ Additional methods:
 
 | Method | Purpose |
 |---|---|
-| `SetMultiprocessorMode(bool, ctx)` | Enable/disable parallel toolpath calculation |
-| `SetSimulationByGCode(bool, ctx)` | Toggle G-code-based vs. toolpath-based simulation |
-| `ResetSimulation(ctx)` | Clear simulation state |
-| `SimulateAllSmooth(ctx)` | Run smooth (interpolated) simulation |
-| `RunScript(scriptPath, ctx)` | Execute a standalone script file inside ENCY |
+| `SetMultiprocessorMode(multiprocessorMode, ctx)` | Turn the multiprocessor mode on/off |
+| `SetSimulationByGCode(simulationByGCode, ctx)` | Turn simulation by G-code on/off |
+| `ResetSimulation(ctx)` | Reset the simulation |
+| `SimulateAllSmooth(ctx)` | Run the smooth simulation of everything |
+| `RunScript(scriptPath, ctx)` | Run a script file inside ENCY |
 | `SaveStcx(ctx)` | Save the current project as `.stcx` |
-| `CompareEtalonSources(etalonPath, ignoreItems, ctx)` | Compare source files (XML/JSON operation data) only |
-| `CheckActiveProjectHasNoIncorrectChars(ctx)` | Validate project data for encoding issues |
+| `CompareEtalonSources(etalonPath, ignoreItems, ctx)` | Compare the etalon sources with the generated sources |
+| `CheckActiveProjectHasNoIncorrectChars(ctx)` | Check that the active project has no incorrect characters |
 
 ### Typical Test Harness Pattern
 
@@ -159,43 +159,42 @@ private static void Check(TExecuteContext ctx, string step)
 
 Defined in: `CAMIPC.Extension.PLM.idl`
 
-`IIpcPLMManager` allows an external process to discover PLM integration connections registered in a running ENCY instance. PLM connections link ENCY projects to external Product Lifecycle Management systems (e.g., Teamcenter, Windchill).
+`IIpcPLMManager` is the IPC mirror of CAMAPI's `IPLMManager`: it lets an external process find the PLM integration connections registered in a running ENCY instance. PLM connections link ENCY projects to external Product Lifecycle Management systems through PLM extensions.
 
 ### Obtaining IIpcPLMManager
 
+`ICamIpcApplication.GetPLMManager(ref ctx)`; helper `appCom.PLMManager()` (throws on `rsError`):
+
 ```csharp
-using var plmManagerCom = applicationCom.InvokeAndWrap(app => app as IIpcPLMManager);
-if (plmManagerCom.IsNull)
-    throw new Exception("PLM manager interface not available in this ENCY instance.");
+using CAMAPI.DotnetHelper;
+using CAMAPI.ResultStatus;
+using CAMIPC.DotnetHelper;
+using CAMIPC.ExecuteContext;
+using CAMIPC.Extension.PLM;
+
+using var plmManagerCom = applicationCom.PLMManager();
 ```
 
 ### IIpcPLMManager API
 
+| Method | Description |
+|---|---|
+| `GetInstanceId() → string` | IPC instance identifier of this PLM manager |
+| `FindFirstConnectionByExtensionType(extensionTypeId, ctx) → string` | The first connection of the given PLM extension type, as a connection id |
+| `GetConnectionsByExtensionType(extensionTypeId, ctx) → string` | The connections of the given PLM extension type. CAMAPI returns an `IPLMConnectionsList`; over IPC the list comes back as one string, whose format the IDL does not describe |
+
 ```csharp
-// Get the IPC instance identifier of this PLM manager
-string instanceId = plmManagerCom.Invoke(m => m.GetInstanceId());
-
+// plmExtensionTypeId: the id of the PLM extension
 var ctx = new TExecuteContext();
-
-// Find the first registered connection for a given PLM extension type
-// Returns connection ID string, or empty string if none found
 string connectionId = plmManagerCom.Invoke(m =>
-    m.FindFirstConnectionByExtensionType("com.example.plm.teamcenter", ref ctx));
+    m.FindFirstConnectionByExtensionType(plmExtensionTypeId, ref ctx));
 if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
     throw new Exception("FindFirstConnectionByExtensionType: " + ctx.ResultStatus.Description);
 
 if (string.IsNullOrEmpty(connectionId))
-    throw new Exception("No Teamcenter connection configured in this ENCY instance.");
-
-// Get all connections for a given extension type as a JSON string
-string connectionsJson = plmManagerCom.Invoke(m =>
-    m.GetConnectionsByExtensionType("com.example.plm.teamcenter", ref ctx));
-if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
-    throw new Exception("GetConnectionsByExtensionType: " + ctx.ResultStatus.Description);
-
-// Parse connectionsJson with System.Text.Json as needed
+    throw new Exception("No connection of this PLM extension in this ENCY instance.");
 ```
 
 The `ExtensionTypeId` parameter is the unique identifier string registered by the PLM extension plugin in ENCY's extension registry. It is defined by the PLM extension author and documented in that extension's specification.
 
-`GetConnectionsByExtensionType` returns a JSON-serialised array of connection descriptors. The exact schema depends on the PLM extension type; deserialise with `System.Text.Json.JsonSerializer` or `Newtonsoft.Json` as appropriate for your integration.
+The connection id is what the PLM methods of the application take: `ICamIpcApplication.OpenProjectFromPLM(plmItemId, connectionId, ctx)` and `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId, operationId, ctx)` — see [application.md](application.md#remote-application-methods-require-texecutecontext). With an empty `connectionId`, `ImportToolsFromPLM` uses the only connection of the extension type and fails when there are several.

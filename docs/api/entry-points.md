@@ -4,6 +4,27 @@
 
 All extension management in ENCY is performed through the interfaces defined in `CAMAPI.Extensions`. The central interface is `IExtensionManager`, which ENCY exposes via `CAMAPI.ExtensionManager.dll`.
 
+The role interfaces an extension implements (its *entry points*) and the contexts ENCY passes to them live in several IDL libraries; the .NET namespace is the library name (`using CAMAPI.TechnologyForm;` and so on):
+
+| IDL library | Entry-point interfaces |
+|---|---|
+| `CAMAPI.Extensions` | `IExtension`, `IExtensionFactory`, `IExtensionGlobal`, `IExtensionLazyUnloadable`, `IExtensionToProjectSerializer`, `IExtensionLibraryBuilder`, every `IExtensionTypeInfo…` description |
+| `CAMAPI.Application` | `IExtensionUtility`, `IExtensionUtilityRunner`, `IExtensionMainTab`, `IExtensionModelFormerItems`, `IExtensionMacroBuilder` |
+| `CAMAPI.TechnologyForm` | `IExtensionOperationPopup` |
+| `CAMAPI.GeometryModelForm` | `IExtensionGeomModelNodePopup` |
+| `CAMAPI.TechOperation` | `ICamApiTechOperationSolver`, `IExtensionGeomCLDataConverter` |
+| `CAMAPI.ApplicationMainForm` | `IExtensionProjectReportPopup`, `IExtensionPostprocessorPopup`, `IExtensionToolsListPopup` |
+| `CAMAPI.NCMaker` | `IExtensionNCFilesExporter` |
+
+**Contents:** [IExtensionManager](#iextensionmanager) ·
+[IExtensionStorage / TStorageType](#iextensionstorage--tstoragetype) ·
+[Extension objects and the factory](#extension-objects-and-the-factory) ·
+[Entry points](#entry-points) ·
+[IExtensionMacroBuilder](#iextensionmacrobuilder--adding-a-macro-language) ·
+[IExtensionLogger](#iextensionlogger) ·
+[Enumerations](#enumerations) ·
+[Tech solvers](#tech-solvers-camapitechsolvers)
+
 **Obtaining the manager (.NET helper):**
 
 ```csharp
@@ -11,7 +32,7 @@ using CAMAPI.DotnetHelper;
 
 using var managerCom = ExtensionManagerHelper.GetInstance();
 // or from an application context:
-using var managerCom = appCom.GetExtensionManager();
+// using var managerCom = appCom.GetExtensionManager();
 ```
 
 **Obtaining the manager (direct IDL):**
@@ -48,11 +69,18 @@ IExtensionManager.RegisterLibrary(
 
 #### `RegisterLibraryFromFolder`
 
-Reads a plugin folder, finds its `settings.json`, copies the folder into the storage's own
-location, then registers it. Convenient for installing a self-contained plugin folder in one
-call. The `needReload` out-flag reports whether a storage reload is required to pick it up.
+Reads a plugin folder, finds its `settings.json`, copies the folder into its install location,
+then registers it. Convenient for installing a self-contained plugin folder in one call. The
+`needReload` out-flag is `true` when the files of a new version are busy: the update then waits
+until the next start of the manager.
 
 ```csharp
+// .NET helper
+using var infoCom = managerCom.RegisterLibraryFromFolder(
+    TStorageType.stCurrentUser, @"C:\Downloads\MyExtension", out var needReload);
+```
+
+```
 // IDL
 IExtensionManager.RegisterLibraryFromFolder(
     in StorageType: TStorageType,
@@ -61,6 +89,26 @@ IExtensionManager.RegisterLibraryFromFolder(
     out needReload: boolean,
     return IExtensionLibraryInfo*)
 ```
+
+**Install folder.** Without the optional string field `install_folder` in the settings file the
+library goes into its own folder in the extensions folder of the user. With it — for example
+`"install_folder": "%LOCALAPPDATA%\\Vendor\\App"` — the manager installs into that folder when
+`InstallFolderSupported` is `true`:
+
+- only `%NAME%` environment variables of the current user are expanded; the result must be
+  absolute and have no `..` segment;
+- the library is refused, and nothing on disk changes, when the folder lies in a startup folder,
+  is or lies in a folder of `PATH` (user or machine), lies in `%APPDATA%\Microsoft`,
+  `%LOCALAPPDATA%\Microsoft`, `%TEMP%`, `%TMP%`, `%WINDIR%`, `%ProgramFiles%` or
+  `%ProgramFiles(x86)%`, is a drive root or the profile folder of the user, is or lies under a
+  junction or symbolic link, or already holds the settings file of another library;
+- the manager writes only the files of the library there and keeps their list: an update deletes
+  only the files of the previous version the new one lacks, removal deletes only those files and
+  the folder when nothing else is left;
+- the `uninstall` folder and `product.json` of the source folder belong to an installer and are
+  never copied;
+- a library registered from another folder moves into the declared one: its old registration is
+  removed and its old folder deleted as on removal.
 
 #### `UnRegisterLibrary`
 
@@ -136,7 +184,7 @@ bool loaded = managerCom.GetLibraryLoaded(libraryPath);
 
 #### `GetFieldInherited` / `SetFieldInherited`
 
-Checks or marks whether a property (`TStorageField`) of a library or extension is inherited from a lower-priority storage tier rather than explicitly set in the current one.
+Checks or marks whether a property (`TStorageField`: `sfAll`, `sfLibraryDisabled`, `sfExtensionDisabled`, `sfExtensionPriority`) of a library or extension is inherited from a lower-priority storage tier rather than explicitly set in the current one. `SetFieldInherited` with `sfAll` makes every field inherited.
 
 ```csharp
 bool inherited = managerCom.GetFieldInherited(
@@ -161,6 +209,25 @@ Explicitly tracks an extension within a storage tier so its disabled flag can be
 ```csharp
 managerCom.AddExtension(TStorageType.stCurrentUser, libraryPath, extensionTypeId);
 managerCom.RemoveExtension(TStorageType.stCurrentUser, libraryPath, extensionTypeId);
+```
+
+#### `GetExtensionPriority` / `GetExtensionPriorityFinal` / `SetExtensionPriority`
+
+Order of the extensions inside a group. Every description carries a default
+`IExtensionTypeInfo.Priority` — the `priority` field of the settings file, 0 without it — and a
+storage tier may override it. `GetExtensionTypeInfos` returns the extensions of a group by the
+final priority: a greater priority first, equal priorities in their order of registration. ENCY
+reorders the buttons of a group on the next rebuild of their row.
+
+```csharp
+// the tier's value; the description's priority when the tier does not set it
+int own = managerCom.GetExtensionPriority(TStorageType.stCurrentUser, extensionTypeId);
+// the highest tier that sets it, else the description's priority
+int effective = managerCom.GetExtensionPriorityFinal(extensionTypeId);
+
+managerCom.SetExtensionPriority(TStorageType.stCurrentUser, extensionTypeId, 10);
+// return the value to the lower tiers and the description
+managerCom.SetFieldInherited(TStorageType.stCurrentUser, extensionTypeId, TStorageField.sfExtensionPriority);
 ```
 
 ---
@@ -248,11 +315,17 @@ using var typeInfoCom = managerCom.GetExtensionTypeInfo("My.Extension.Ident");
 
 #### `GetExtensionTypeInfos`
 
-Returns all `IExtensionTypeInfo` objects belonging to a group (the `Group` field in the JSON).
+Returns all `IExtensionTypeInfo` objects belonging to a group (the value of `IExtensionTypeInfo.Group`), a greater priority first (see [priority](#getextensionpriority--getextensionpriorityfinal--setextensionpriority)).
 
 ```csharp
-using var listCom = managerCom.GetExtensionTypeInfos("Extension.Util.Common");
+using var listCom = managerCom.GetExtensionTypeInfos("library_builder");
+foreach (var typeInfoCom in listCom.EnumerateExtensionTypeInfos())
+    Console.WriteLine($"{typeInfoCom.Id()}: {typeInfoCom.Name()}");
 ```
+
+`EnumerateExtensionTypeInfos` (`ListExtensionTypeInfoHelper`) disposes each item when the
+iterator advances — do not keep a yielded wrapper outside the loop body. `Count()` and `Get(i)`
+are the indexed alternative.
 
 #### `GetExtensionTypeInfosFromLibrary`
 
@@ -276,10 +349,19 @@ Returns the structured `IExtensionTypeGroup` for one group id (richer than the p
 from `GetExtensionTypeGroups`).
 
 ```csharp
-using var groupCom = managerCom.InvokeAndWrap(m =>
-    (m.GetExtensionTypeGroup("Extension.Util.Common", out var status), status));
-// IExtensionTypeGroup: Id (string), Caption (string), IsSystem (bool)
+using var groupCom = managerCom.GetExtensionTypeGroup("library_builder");
+string caption = groupCom.Caption();
+Guid typeInfoIid = groupCom.TypeInfoIID();
 ```
+
+| `IExtensionTypeGroup` member | Helper (`ExtensionTypeGroupHelper`) | Description |
+|---|---|---|
+| `Id` | `Id()` | Unique identifier of the group |
+| `Caption` | `Caption()` | Display name of the group |
+| `IsSystem` | `IsSystem()` | The group is a system group |
+| `Description` | `Description()` | What extensions of the group do, in one sentence |
+| `TypeInfoIID` | `TypeInfoIID()` | IID of the interface the description of the group implements: cast an `IExtensionTypeInfo` of the group to it to read and set the group's fields. Empty when the description has no interface of its own |
+| `ExtensionIID` | `ExtensionIID()` | IID of the interface the extension class of the group implements. Empty when ENCY calls nothing on extensions of the group |
 
 `IListExtensionTypeGroup` is the list form (`Get(index)`, `Count()`, `Add`, `Remove`, `RemoveAt`).
 
@@ -299,10 +381,21 @@ Returns metadata for all currently registered libraries.
 using var allLibsCom = managerCom.GetLibrariesInfo();
 ```
 
-Each `IExtensionLibraryInfo` carries, besides its path and `UnloadMode`, the descriptive
-fields taken from the library's `settings.json`: `Version`, `Id`, `Author`, `IconPath`,
-`Tags`, and `SettingsPath` — the path to the `*.settings.json` the library was registered
-from (all read-only strings).
+`IExtensionLibraryInfo` — all members read-only; `ExtensionLibraryInfoHelper` has a method of the
+same name for each (`Name()`, `ModulePath()`, `LicenseStatus()`, …):
+
+| Member | Description |
+|---|---|
+| `Name`, `Description` | Name and description of the library |
+| `ModulePath` | Path to the module (DLL) of the library |
+| `LoaderType` | `TExtensionLoaderType` — managed DLL, native DLL or core |
+| `LoadEvents` | `IListString*` — events when the extension should be loaded |
+| `UnloadMode` | `TExtensionUnloadMode` — when ENCY unloads the library |
+| `Version`, `Id`, `Author`, `IconPath`, `Tags` | Descriptive fields from the library's settings file |
+| `SettingsPath` | Path to the `*.settings.json` the library was registered from |
+| `LicenseStatus` | `TExtensionLicenseStatus` — result of checking the `*.license` sidecar (see [Enumerations](#enumerations)) |
+| `PackageId`, `ExtensionName` | Package id and extension name in the extension store, from the `*.license` sidecar; empty without a sidecar or before the check |
+| `AvailableVersions` | `ICamApiExtensionVersionList*` — see [Versions in the extension store](#versions-in-the-extension-store) |
 
 #### `GetPendingDeletionLibraries`
 
@@ -310,11 +403,92 @@ Returns the libraries whose unregistration could not finish because their DLL wa
 the time (`UnRegisterLibrary` left a `_del_` cleanup artifact on disk instead of deleting).
 
 ```csharp
-using var pendingCom = managerCom.InvokeAndWrap(m => m.GetPendingDeletionLibraries());
+using var pendingCom = managerCom.GetPendingDeletionLibraries();
 ```
 
 Entries whose artifact is already gone are dropped automatically, so a non-empty result means
 a real leftover — typically a library that will only disappear after ENCY restarts.
+
+---
+
+### Settings files of a library
+
+`CreateLibrarySettings()` returns an empty `ICamApiExtensionLibrarySettings` — the content of a
+`*.settings.json` — and `CreateExtensionTypeInfo(groupId)` an empty description of an extension
+of a group. Together they write a settings file under exactly the keys ENCY reads, instead of
+hand-written JSON.
+
+| `ICamApiExtensionLibrarySettings` member | Description |
+|---|---|
+| `Name`, `Description`, `ModulePath` (read/write) | Mandatory library fields; `${extensionJsonFolder}` in `ModulePath` stands for the folder of the settings file |
+| `UnloadMode` / `SetUnloadMode(Value, out ret)` | When ENCY unloads the library; fails when the value is not one of `TExtensionUnloadMode` |
+| `Extensions` | `IListExtensionTypeInfo*` — a copy of the list whose items are the library's own descriptions: change an item to change the extension, change the list with `AddExtension` / `RemoveExtension` |
+| `AddExtension(ExtensionTypeInfo, out ret)` | Add a copy of a description (created by `CreateExtensionTypeInfo`, read from a file or taken from the extensions of ENCY); later changes of the source do not reach the library. Fails on a duplicate `Id`, or when `Group` of the description is not the group it was created for |
+| `RemoveExtension(ExtensionTypeId, out ret)` | Fails when the library has no such extension |
+| `LoadFromFile(FilePath, out ret)` | Replace the content with the file; fails when it cannot be read, has an extension of an unknown group or two extensions with the same `Id` |
+| `SaveToFile(FilePath, out ret)` | Write the content; keys read by `LoadFromFile` that ENCY does not know are written back as they were. Fails when a mandatory field is empty, or an extension has an empty `Id` or the `Id` of another one |
+
+`ExtensionLibrarySettingsHelper` wraps them (`GetName`/`SetName`, `GetDescription`/`SetDescription`,
+`GetModulePath`/`SetModulePath`, `GetUnloadMode`/`SetUnloadMode`, `GetExtensions`, `AddExtension`,
+`RemoveExtension`, `LoadFromFile`, `SaveToFile`) and throws on `rsError`. Set the group's own fields
+through the `As…()` casts of `ExtensionTypeInfoHelper` (see [type-info fields](#type-info-fields)):
+
+```csharp
+using var managerCom = ExtensionManagerHelper.GetInstance();
+using var settingsCom = managerCom.CreateLibrarySettings();
+settingsCom.SetName("My tab");
+settingsCom.SetDescription("A tab of my own in the main window");
+settingsCom.SetModulePath("${extensionJsonFolder}/MyTab.dll");
+
+using var typeInfoCom = managerCom.CreateExtensionTypeInfo("main_tab");
+typeInfoCom.SetId("My.Company.MainTab");
+typeInfoCom.SetName("My tab");
+using (var tabCom = typeInfoCom.AsMainTab())
+{
+    tabCom.SetCaption("My tab");
+    tabCom.SetOrder(MainTabOrders.Default);
+}
+settingsCom.AddExtension(typeInfoCom);
+settingsCom.SaveToFile(@"C:\MyPlugins\MyTab\MyTab.settings.json");
+```
+
+---
+
+### Versions in the extension store
+
+The extension store writes, per library, the versions it offers; the manager keeps them across
+restarts of ENCY and every `IExtensionLibraryInfo` returns a copy in `AvailableVersions`.
+
+| Member | Description |
+|---|---|
+| `CreateExtensionVersionList()` / `CreateExtensionVersion()` | Empty `ICamApiExtensionVersionList` / `ICamApiExtensionVersion` to fill |
+| `SetAvailableVersions(LibraryId, Versions, out ret)` | Keep a copy of the versions and save it for the current user; `null` removes what was kept. Put the versions newest first: those the user can install, prereleases only when the user receives them in the store, and the installed version. Unregistering the library removes them too. Fails — the kept copy stays as it was — when no library has the id or the file cannot be written |
+| `IExtensionLibraryInfo.AvailableVersions` | Copy of the kept versions, newest first; `null` when the store has not written versions of the library, an empty list when it has none. Read the property again to see versions written while ENCY runs. The installed version is the one whose `Version` equals `IExtensionLibraryInfo.Version` ignoring case. Changes of the copy do not reach the manager |
+
+`ICamApiExtensionVersion` (all read/write): `Version`, `Prerelease`, `PublishedAt` (OLE date, UTC),
+`RequiresRestart`, `MinCamVersion` (earliest ENCY version it runs in; empty when the store does not
+know it), `Compatible` (the store answered that the version runs in this ENCY), `Withdrawn`,
+`ReleaseNotes` (as the author wrote them, untranslated). `ExtensionVersionHelper` has a
+`Get…`/`Set…` pair for each; `GetPublishedAt`/`SetPublishedAt` use `DateTime`.
+
+`ICamApiExtensionVersionList`: `Count()`, `Get(Index)`, `Add(Version, out ret)` — adds a copy of a
+version made by `CreateExtensionVersion`; fails when its `Version` is empty or already in the list
+(compared ignoring case) — and `StoreLink` (read/write): the link that opens the card of the
+extension in the store of the start page; open it through the shell. Versions are installed by the
+store, not by the extension. `ExtensionVersionListHelper`: `Count`, `GetItem`, `Add`,
+`GetStoreLink`/`SetStoreLink`.
+
+```csharp
+using var versionsCom = managerCom.CreateExtensionVersionList();
+using (var versionCom = managerCom.CreateExtensionVersion())
+{
+    versionCom.SetVersion("1.2.0");
+    versionCom.SetPublishedAt(DateTime.UtcNow);
+    versionCom.SetCompatible(true);
+    versionsCom.Add(versionCom);
+}
+managerCom.SetAvailableVersions(libraryId, versionsCom);
+```
 
 ---
 
@@ -341,7 +515,8 @@ IExtensionManager.CreateExtension(in ExtensionTypeId: string, out TResultStatus,
 Creates instances of all non-disabled extensions whose `Group` matches any of the semicolon-separated group strings.
 
 ```csharp
-using var listCom = managerCom.CreateExtensionsByGroups("Extension.Util.Common;Extension.Util.Custom");
+// groupIds: group ids separated by semicolons, e.g. "groupA;groupB"
+using var listCom = managerCom.CreateExtensionsByGroups(groupIds);
 ```
 
 ```
@@ -357,6 +532,18 @@ Returns the single shared instance of a singleton extension (creates it on first
 using var extCom = managerCom.GetSingletonExtension("My.Singleton.Ident");
 // Static shortcut (no manager reference needed):
 using var extCom2 = ExtensionManagerHelper.GetSingletonExtension("My.Singleton.Ident");
+```
+
+`SystemExtensionFactory` (DotnetHelper) creates or gets an extension already cast to the
+interface you need, and releases everything else it touched; it throws when the extension is not
+found, not created, or does not implement the interface:
+
+```csharp
+using var builderCom = SystemExtensionFactory.GetSingletonExtension<IExtensionLibraryBuilder>(
+    "Extension.LibraryBuilder.CSharp");
+using var voyagerCom = SystemExtensionFactory.CreateExtension<ICamApiRouteVoyager>(
+    "Extension.Helper.RouteVoyager");
+using var appCom = SystemExtensionFactory.GetApplication();   // ICamApiApplication via ICamApiApplicationSingleton
 ```
 
 #### `GetExtension`
@@ -429,7 +616,7 @@ Returns the `IExtensionLogger` used by the extension system. Prefer accessing it
 ```csharp
 using var loggerCom = ExtensionManagerHelper.Logger();
 if (!loggerCom.IsNull)
-    loggerCom.Invoke(log => log.Info("My message"));
+    loggerCom.Info("My message");
 ```
 
 #### `ApiVersion`
@@ -439,8 +626,16 @@ Returns the version string of the CAMAPI SDK against which the extension manager
 ```csharp
 string version = managerCom.ApiVersion();
 // or static:
-string version = ExtensionManagerHelper.ApiVersion();
+// string version = ExtensionManagerHelper.ApiVersion();
 ```
+
+#### `UpdateStamp`, `ApiDependencies`, `InstallFolderSupported`
+
+| Property | Helper | Description |
+|---|---|---|
+| `UpdateStamp` → `UInt64` | `managerCom.UpdateStamp()` / `ExtensionManagerHelper.UpdateStamp()` | Monotonically increasing stamp of the set of extension types that can be created. Changes when a library or extension is registered, removed, reloaded, enabled or disabled — compare it with the value you saw last to know the set has changed |
+| `ApiDependencies` → `IListString*` | `managerCom.ApiDependencies()` / `ExtensionManagerHelper.ApiDependencies()` | DLLs that belong to the CAMAPI SDK and can be used to build extensions |
+| `InstallFolderSupported` → `boolean` | `managerCom.InstallFolderSupported()` | `true`: `RegisterLibraryFromFolder` installs a library into the folder its settings file declares in `install_folder` |
 
 ---
 
@@ -448,56 +643,486 @@ string version = ExtensionManagerHelper.ApiVersion();
 
 `IExtensionStorage` represents a single tier of a layered configuration store. Tiers are evaluated in priority order; a value set in a higher-priority tier overrides the same value from lower tiers.
 
-| Value | Priority | Scope | Mutable |
+| Value | Ordinal (priority) | Scope | Mutable |
 |---|---|---|---|
-| `stSystem` | Lowest | All users, machine-wide | No |
-| `stDealer` | 2 | Current user only | No |
-| `stAllUsers` | 3 | All users, machine-wide | Yes |
-| `stCurrentUser` | 4 | Current user only | Yes |
-| `stDebugMode` | 5 | Current user, debug sessions | Yes |
-| `stTestMode` | Highest | Automated test runs | Yes |
+| `stSystem` | 0 (lowest) | All users, machine-wide | No |
+| `stDealer` | 1 | Current user only | No |
+| `stAllUsers` | 2 | All users, machine-wide | Yes |
+| `stCurrentUser` | 3 | Current user only | Yes |
+| `stDebugMode` | 4 | Current user, debug sessions | Yes |
+| `stTestMode` | 5 (highest) | Automated test runs | Yes |
 
 **Typical development workflow:** register your DLL with `stDebugMode` so it does not affect other users and is easy to disable.
 
-**Key storage methods (on `IExtensionStorage` directly):**
+**Key storage methods (on `IExtensionStorage` directly).** No `IExtensionManager` member returns an
+`IExtensionStorage`; from an extension, manage the tiers through the manager methods above.
 
-| Method | Description |
+| Member | Description |
 |---|---|
-| `Read` | Load current state from the backing file or database. |
-| `Save` | Persist the current in-memory state. |
-| `RegisterLibrary(LibraryIdent)` | Add a library entry to this tier's tracking list. |
-| `UnRegisterLibrary(LibraryIdent)` | Remove a library entry from this tier. |
-| `GetLibraries` | List all library paths recorded in this tier. |
-| `GetExtensions(LibraryIdent)` | List extension type IDs that have explicit settings in this tier. |
-| `GetLibraryDisabled` / `SetLibraryDisabled` | Read or write the disabled flag for a library. |
-| `GetExtensionDisabled` / `SetExtensionDisabled` | Read or write the disabled flag for an individual extension. |
-| `GetLibraryFieldInherited` / `SetLibraryFieldInherited` | Query or mark a library property as inherited from a lower tier. |
-| `GetExtensionFieldInherited` / `SetExtensionFieldInherited` | Query or mark an extension property as inherited. |
+| `StorageType` (read/write) | The tier the storage serves (`TStorageType`). |
+| `Path` (read/write) | Path to the storage: a file, a database connection string or other. |
+| `Read(out ret)` | Read the list of libraries from the storage. |
+| `Save(out ret)` | Save the current state of the list of libraries. |
+| `RegisterLibrary(LibraryIdent, out ret)` | Add a library so it exists in the tier even without non-inherited fields. A library the tier already registers keeps its place and fields; a library the tier keeps only for such fields becomes registered with them. |
+| `UnRegisterLibrary(LibraryIdent, out ret)` | Remove a library from the tier. The fields the tier sets for extensions stay: they are kept by extension id, whichever library declares the extension. |
+| `GetLibraries(out ret)` → `IListString*` | Paths to the JSON files of the libraries in the tier. |
+| `GetExtensions(LibraryIdent, out ret)` → `IListString*` | Ids of the extensions whose properties the tier overrides, whichever library declares them; `LibraryIdent` is not used. |
+| `GetLibraryDisabled(LibraryIdent, out ret)` / `SetLibraryDisabled(LibraryIdent, Disabled, out ret)` | Disabled flag of a library; setting it adds the library when missing. |
+| `GetExtensionDisabled(ExtensionIdent, out ret)` / `SetExtensionDisabled(LibraryIdent, ExtensionIdent, Disabled, out ret)` | Disabled flag of an extension by its id; setting it adds the extension when missing; `LibraryIdent` is not used. |
+| `GetExtensionPriority(ExtensionIdent, out ret)` / `SetExtensionPriority(LibraryIdent, ExtensionIdent, Priority, out ret)` | Priority set in the tier, 0 when the tier does not set it; setting it adds the extension when missing; `LibraryIdent` is not used. |
+| `GetLibraryFieldInherited` / `SetLibraryFieldInherited(LibraryIdent, field, out ret)` | Query or mark a library property as inherited from a lower tier. A library the tier does not register is deleted when all its fields are inherited. |
+| `GetExtensionFieldInherited` / `SetExtensionFieldInherited(ExtensionIdent, field, out ret)` | Query or mark an extension property as inherited; the extension entry is deleted when all its fields are inherited. |
 
 `TStorageField` selects which property the inheritance methods act on:
 
 | Value | Meaning |
 |---|---|
-| `sfAll` | All fields |
-| `sfLibraryDisabled` | The library-level disabled flag |
-| `sfExtensionDisabled` | The extension-level disabled flag |
+| `sfAll` (0) | All fields |
+| `sfLibraryDisabled` (1) | The library-level disabled flag |
+| `sfExtensionDisabled` (2) | The extension-level disabled flag |
+| `sfExtensionPriority` (3) | The priority of the extension |
 
 ---
 
-## Extension type-info kinds
+## Extension objects and the factory
 
-Every extension declares its kind through an `IExtensionTypeInfo…` marker interface (the same
-mechanism behind `IExtensionTypeInfoUtility`, `IExtensionTypeInfoOperationPopup`, etc. — see
-[extension entry points](../general/extension-entry-points.md)). In addition to the popup and
-utility kinds documented there, the API also declares:
+| Interface | Members | Notes |
+|---|---|---|
+| `IExtension` | `Info` (read/write, `IExtensionInfo*`) | Every extension class implements it next to its role interface; ENCY fills `Info` from the settings file. Helpers `ExtensionHelper.Info()` / `SetInfo()` |
+| `IExtensionInfo` | `TypeInfo` (`IExtensionTypeInfo*`), `InstanceInfo` (`IExtensionInstanceInfo*`), both read/write | Helpers `ExtensionInfoHelper.TypeInfo()` / `InstanceInfo()` and their `Set…` pairs |
+| `IExtensionInstanceInfo` | `Id` (read/write, `int64`) | Unique among all instances of all extensions; pass it to `GetExtension` / `FreeExtension`. Helper `Id()` |
+| `IExtensionTypeInfo` | `Id`, `Name`, `Version`, `Group`, `Priority` (read/write); `MinApiVersion`, `MaxApiVersion` (read; set with `SetMinApiVersion(Value)` / `SetMaxApiVersion(Value)`); `Update(source)`, `EmptyValues()`, `Copy(source)` | The description of the extension type. `Id` is unique among all extensions; `Group` shows where the extension can be used; `Priority` orders it inside its group. `ExtensionTypeInfoHelper`: `Id()`, `Name()`, `Version()`, `Group()`, `Priority()`, `MinApiVersion()`, `MaxApiVersion()`, the `Set…` methods, and the casts `AsUtility()`, `AsUtilityRunner()`, `AsGeomCLDataConverter()`, `AsModelFormerItems()`, `AsMainTab()` |
+| `IExtensionFactory` | `OnLibraryRegistered(Context, out ret)`, `OnLibraryUnRegistered(Context, out ret)`, `Create(ExtensionIdent, out ret)` → `IExtension*` | One per library, implemented by the library. In .NET the class must be `CAMAPI.ExtensionFactory` — see [ExtensionFactory boilerplate](../general/extension-entry-points.md#extensionfactory-boilerplate) |
+| `IExtensionFactoryContext` | `Constants` (`ICamApiConstants*`), `Paths` (`ICamApiPaths*`) | Passed to the two registration events |
+| `IExtensionLazyUnloadable` | `CanUnload` (read/write) | Implement next to the role interface to tell ENCY when the extension can be unloaded — for example, not while its window is open. `ExtensionWindowLazyUnloadable` (DotnetHelper) implements it for a non-modal WPF window: `SetOwnerHandle(appCom)`, `ShowWindow(createWindow, onClosed, onException)`; its `CanUnload` turns `true` when the window closes |
+| `IListExtension`, `IListExtensionTypeInfo`, `IListExtensionLibraryInfo` | `Get(index)`, `Count()`, `Add`, `Remove`, `RemoveAt` | `ListExtensionTypeInfoHelper`: `Count()`, `Get(i)`, `EnumerateExtensionTypeInfos()` |
 
-| Type-info interface | Injection point |
+`IExtensionOperationSolver` is an empty interface kept for compatibility with old versions of the
+API; a toolpath solver implements `ICamApiTechOperationSolver`.
+
+---
+
+## Entry points
+
+An extension class implements `IExtension` and one role interface; its description in the
+settings file names the kind, and the kind's `IExtensionTypeInfo…` interface carries the kind's
+own fields. Walkthroughs with full boilerplate are in
+[Extension Entry Points](../general/extension-entry-points.md); this section is the member
+reference.
+
+| Description (type info) | Key in the examples' `*.settings.json` | Role interface | ENCY passes |
+|---|---|---|---|
+| `IExtensionTypeInfoGlobal` | `Global` | `IExtensionGlobal` | nothing |
+| `IExtensionTypeInfoUtility` | `utility` | `IExtensionUtility` | `IExtensionUtilityContext` |
+| `IExtensionTypeInfoUtilityRunner` | — | `IExtensionUtilityRunner` | `IExtensionUtilityRunnerContext` |
+| `IExtensionTypeInfoOperationPopup` | `operation_popup` | `IExtensionOperationPopup` | `IExtensionOperationPopupBuildContext` |
+| `IExtensionTypeInfoGeomModelNodePopup` | `geom_model_node_popup` | `IExtensionGeomModelNodePopup` | `IExtensionGeomModelNodePopupBuildContext` |
+| `IExtensionTypeInfoProjectReportPopup` | `project_report_popup` | `IExtensionProjectReportPopup` | item index, `ICamApiProject*` |
+| `IExtensionTypeInfoPostprocessorPopup` | `postprocessor_popup` | `IExtensionPostprocessorPopup` | item index, `ICamApiProject*` |
+| `IExtensionTypeInfoToolsListPopup` | `tools_list_popup` | `IExtensionToolsListPopup` | item index, `ICamApiProject*` |
+| `IExtensionTypeInfoOperationSolver` | `OperationSolver` | `ICamApiTechOperationSolver` | `ICamApiTechOperationSolverInitializeContext`; `ICamApiCLDReceiver*` + `ICamApiTechOperation*` |
+| `IExtensionTypeInfoGeomCLDataConverter` | `geom_cldata_converter` | `IExtensionGeomCLDataConverter` | `ICamApiTechOperation*` + downstream `ICamApiCLDReceiver*` |
+| `IExtensionTypeInfoNCFilesExporter` | `nc_files_exporter` | `IExtensionNCFilesExporter` | target index, `ICamApiNCGenerationResults*` |
+| `IExtensionTypeInfoMainTab` | `main_tab` | `IExtensionMainTab` | `IExtensionMainTabContext` |
+| `IExtensionTypeInfoModelFormerItems` | — (group `model_former_items`) | `IExtensionModelFormerItems` | `IExtensionModelFormerItemsContext` |
+| `IExtensionTypeInfoToProjectSerializer` | `project_save_load` | `IExtensionToProjectSerializer` | save / load / initialization / finalization contexts |
+| `IExtensionTypeInfoLibraryBuilder` | — (group `library_builder`) | `IExtensionLibraryBuilder` | nothing |
+| `IExtensionTypeInfoMacroBuilder` | — | `IExtensionMacroBuilder` | `IExtensionMacroBuilderContext` |
+
+A dash means no example in this repository ships one; `model_former_items` and `library_builder`
+are the group ids the API names. To write a settings file without guessing keys, build it with
+[`CreateLibrarySettings` / `CreateExtensionTypeInfo`](#settings-files-of-a-library).
+
+### Type-info fields
+
+Only five descriptions carry fields of their own; the other `IExtensionTypeInfo…` interfaces are
+empty markers.
+
+| Description | Fields | Helper |
+|---|---|---|
+| `IExtensionTypeInfoUtility` | `Caption` (text on the button), `HintText`, `IconPath` (icon of the drop-down menu, relative to the DLL), `LoaderExtensionIdent` (id of another extension that executes this one, when it is not the standard loader), `AutoRun` (the utility runs when ENCY starts, unless the library or the utility is disabled) — all read/write | `ExtensionTypeInfoUtilityHelper`: `GetCaption`/`SetCaption`, `GetHintText`/`SetHintText`, `GetIconPath`/`SetIconPath`, `GetLoaderExtensionIdent`/`SetLoaderExtensionIdent`, `GetAutoRun`/`SetAutoRun` |
+| `IExtensionTypeInfoUtilityRunner` | `FilterTypes` (filter string for the file selection window), `VisibleInEditor` (the runner can be chosen in the utility editor) — read/write | `ExtensionTypeInfoUtilityRunnerHelper`: `GetFilterTypes`/`SetFilterTypes`, `GetVisibleInEditor`/`SetVisibleInEditor` |
+| `IExtensionTypeInfoGeomCLDataConverter` | `FilterType` (`"all"` or `"exact"`), `OperationTypes` (`IListString*`) — read-only, set with `SetFilterType(Value)`, `SetOperationTypes(Value)` | `ExtensionTypeInfoGeomCLDataConverterHelper`: `GetFilterType`/`SetFilterType`, `GetOperationTypes`/`SetOperationTypes(IEnumerable<string>)` |
+| `IExtensionTypeInfoModelFormerItems` | `FilterType` (`"all"` — every operation, `"exact"` — only `OperationTypes`), `OperationTypes` (XML class names of the operations, as in the converter), `ModelFormerTypes` (tabs of the model panel: `"job_assignment"`, `"part"`, `"restrictions"`, `"workpiece"`; no buttons while the list is empty; turning operations take the buttons only on their workpiece tab) — read-only, set with `SetFilterType`, `SetOperationTypes`, `SetModelFormerTypes` | `ExtensionTypeInfoModelFormerItemsHelper`: `Get…`/`Set…` for the three; the list setters take `IEnumerable<string>` |
+| `IExtensionTypeInfoMainTab` | `Caption`, `HintText`, `IconPath` (relative to the folder of the library; empty — no icon), `Order` (tabs go by ascending order: built-in 100 model, 200 machining, 300 simulation; equal orders go by `Id`; 1000 by default) — read/write | `ExtensionTypeInfoMainTabHelper`: `GetCaption`/`SetCaption`, `GetHintText`/`SetHintText`, `GetIconPath`/`SetIconPath`, `GetOrder`/`SetOrder`; constants `MainTabOrders.Model`, `.Machining`, `.Simulation`, `.Default` |
+
+Reach a kind's fields from an `IExtensionTypeInfo` with the `As…()` casts of
+`ExtensionTypeInfoHelper`; the cast returns a null wrapper for another kind:
+
+```csharp
+using var managerCom = ExtensionManagerHelper.GetInstance();
+using var typeInfoCom = managerCom.GetExtensionTypeInfo("My.Extension.Ident");
+using var utilityCom = typeInfoCom.AsUtility();
+if (!utilityCom.IsNull)
+    Console.WriteLine($"{utilityCom.GetCaption()} runs at start: {utilityCom.GetAutoRun()}");
+```
+
+### IExtensionGlobal
+
+`OnSCInitializing()` → `TResultStatus` is called when ENCY is initializing, `OnSCFinalizing()` →
+`TResultStatus` when it is finalizing. No context is passed: `SystemExtensionFactory.GetApplication()`
+returns the running `ICamApiApplication` through `ICamApiApplicationSingleton`.
+
+### IExtensionUtility / IExtensionUtilityRunner
+
+| Interface | Member | Description |
+|---|---|---|
+| `IExtensionUtility` | `Run(Context, out ResultStatus)` | Execute the utility |
+| `IExtensionUtilityContext` | `CamApplication` (`ICamApiApplication*`) | Main application instance |
+| `IExtensionUtilityRunner` | `Execute(Context, out ResultStatus)` | Gives control to a target to execute a special job without the need of a result |
+| `IExtensionUtilityRunnerContext` | `UtilButtonContext` (`IUtilButtonContext*`) | Properties of the selected utility (`Uid`, `Name`, `ModulePath`, `Description`, `LoadInfo`, `Hint`, …) |
+| | `UtilityContext` (`IExtensionUtilityContext*`) | Context of the utility — the main application |
+
+### Popup menus built through a builder — operation and geometry node
+
+Both kinds work the same way: `Build` receives a builder, `AddItem` adds an item together with a
+click handler the extension implements, and ENCY calls the handler's `OnItemClicked` when the user
+picks the item.
+
+| | Operation in the technology tree (`CAMAPI.TechnologyForm`) | Node of the geometry tree (`CAMAPI.GeometryModelForm`) |
+|---|---|---|
+| Role interface | `IExtensionOperationPopup.Build(Context, out ResultStatus)` | `IExtensionGeomModelNodePopup.Build(Context, out ResultStatus)` |
+| Build context | `IExtensionOperationPopupBuildContext`: `SelectedOperation` (`ICamApiTechOperation*`), `ActiveProject` (`ICamApiProject*`), `OperationPopup` | `IExtensionGeomModelNodePopupBuildContext`: `SelectedNode` (`ICAMAPIGeometryTreeNode*`), `ActiveProject`, `NodePopup` |
+| Builder | `ICamApiTechnologyFormOperationPopup` | `ICamApiGeomModelNodePopup` |
+| Item | `ICamApiTechnologyFormOperationPopupItem` | `ICamApiGeomModelNodePopupItem` |
+| Click handler (you implement) | `ICamApiTechnologyFormOperationPopupItemOnClicked.OnItemClicked(Context, out ResultStatus)` | `ICamApiGeomModelNodePopupItemOnClicked.OnItemClicked(Context, out ResultStatus)` |
+| Click context | `IExtensionOperationPopupItemOnClickedContext`: `SelectedOperation`, `ActiveProject`, `PopupItem` | `IExtensionGeomModelNodePopupItemOnClickedContext`: `SelectedNode`, `ActiveProject`, `PopupItem` |
+
+| Builder member (both builders) | Description |
 |---|---|
-| `IExtensionTypeInfoProjectReportPopup` | Context menu of a project report |
-| `IExtensionTypeInfoPostprocessorPopup` | Context menu of a postprocessor |
-| `IExtensionTypeInfoToolsListPopup` | Context menu of the tools list |
-| `IExtensionTypeInfoNCFilesExporter` | Export generated NC files to an external target (pairs with `IExtensionNCFilesExporter` — see [nc-simulation.md](nc-simulation.md#generatenc-and-result-objects)) |
-| `IExtensionTypeInfoMacroBuilder` | Builds macros for one macro language (pairs with `IExtensionMacroBuilder` — see below) |
+| `GetItems(out ResultStatus)` → `IListString*` | Names of the items, in their original order |
+| `GetItem(Name, out ResultStatus)` → item | Item by its unique name; `null` when not found |
+| `AddItem(Name, Caption, Enabled, OnClicked, out ResultStatus)` | Add a visible item; an empty `Caption` adds a separator |
+| `Clear(out ResultStatus)` | Remove all items |
+
+An item has `Name` (unique), `Caption` (empty — separator) and `Enabled`, all read-only, and
+`OnClicked` (read/write) — its handler.
+
+```csharp
+public void Build(IExtensionOperationPopupBuildContext context, out TResultStatus resultStatus)
+{
+    resultStatus = default;
+    context.OperationPopup.AddItem("my_action", "My action", true, new MyClickHandler(), out resultStatus);
+}
+```
+
+Examples: [`ExtensionOperationPopup.cs`](../../ExtensionOperationPopup/ExtensionOperationPopupNet/project/main/ExtensionOperationPopup.cs),
+[`ExtensionGeomModelNodePopup.cs`](../../GeometryModelNodePopup/NodeFullNameAlert/project/main/ExtensionGeomModelNodePopup.cs).
+
+### Popup menus built from an item list — project report, postprocessor, tools list
+
+`IExtensionProjectReportPopup`, `IExtensionPostprocessorPopup` and `IExtensionToolsListPopup`
+(`CAMAPI.ApplicationMainForm`) share one shape: `ItemsCount` (read-only) — number of items the
+extension provides, `GetItemCaption(ItemIndex)` → `string`, and
+`ExecuteItem(ItemIndex, ActiveProject, out ret)` — run the action of an item.
+
+```csharp
+using CAMAPI.ApplicationMainForm;
+using CAMAPI.DotnetHelper;
+using CAMAPI.Extensions;
+using CAMAPI.Project;
+using CAMAPI.ResultStatus;
+
+public class MyToolsListPopup : IExtension, IExtensionToolsListPopup
+{
+    private static readonly string[] Captions = ["Export tools", "Check tools"];
+
+    public IExtensionInfo? Info { get; set; }
+
+    public int ItemsCount => Captions.Length;
+
+    public string GetItemCaption(int itemIndex) => Captions[itemIndex];
+
+    public void ExecuteItem(int itemIndex, ICamApiProject activeProject, out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        try
+        {
+            using var projectCom = ComWrapper.Create(activeProject);
+            // ... item itemIndex
+        }
+        catch (Exception e)
+        {
+            resultStatus.Code = TResultStatusCode.rsError;
+            resultStatus.Description = e.Message;
+        }
+    }
+}
+```
+
+Examples: [`ExtensionProjectReportPopup.cs`](../../Technologist/Operation/ExtensionProjectReportNet/project/main/ExtensionProjectReportPopup.cs),
+[`ExtensionPostprocessorPopup.cs`](../../GCodeGeneration/ExtensionPostprocessorPopupNet/project/main/ExtensionPostprocessorPopup.cs),
+[`ExtensionToolsListPopup.cs`](../../ProjectToolsList/ExtensionToolsListPopupNet/project/main/ExtensionToolsListPopup.cs).
+
+`IExtensionNCFilesExporter` (`CAMAPI.NCMaker`) has the same shape for export targets:
+`TargetsCount`, `GetTargetCaption(TargetIndex)`, `ExportToTarget(TargetIndex, NCGenerationResults, out ret)`
+— see [nc-simulation.md](nc-simulation.md#generatenc-and-result-objects) and the example
+[`ExtensionNCFilesExporter.cs`](../../GCodeGeneration/ExtensionNCFilesExporter/project/main/ExtensionNCFilesExporter.cs).
+
+### ICamApiTechOperationSolver
+
+| Member | Description |
+|---|---|
+| `InitSolver(Context, out ResultStatus)` | Initialize the solver with the operation. `ICamApiTechOperationSolverInitializeContext`: `TechOperation` (`ICamApiTechOperation*`), `UpdateHandler` (`ICamApiTechOperationProgressUpdateHandler*`) |
+| `FinalizeSolver()` | Clear all references to the objects |
+| `GetPropIterator(PageID, out iterator, out ResultStatus)` → `bool` | Iterator (`IST_CustomPropIterator*`) over the properties of the operation the solver can set; `true` when the iterator is not empty |
+| `OnPropFilterChanged(ParameterName, Value)` | Filter the properties of the operation the solver can set |
+| `MakeWorkPath(cldFormer, TechOperation, out ResultStatus)` | Fill the toolpath: emit CLData commands into `cldFormer` (`ICamApiCLDReceiver*`) |
+
+`ICamApiTechOperationProgressUpdateHandler`: `IsCancelled` (read-only) and
+`SetProgressStatus(ProgressStatus, ProgressPercent)` — the progress text and percent.
+
+Example: [`ExtensionOperationSimpleNet.cs`](../../Operation/ExtensionOperationSimpleNet/project/main/ExtensionOperationSimpleNet.cs).
+
+### IExtensionGeomCLDataConverter
+
+| Member | Description |
+|---|---|
+| `GetCLDReceiverWrapper(TechOperation, Receiver, out ret)` → `ICamApiCLDReceiver*` | Return a wrapper over the existing receiver; the wrapper manages the commands given to the wrapped receiver |
+| `FinalizeConverter()` | Clean all resources the converter used, especially COM objects |
+
+`CLDRecevierWrapperDefault` (DotnetHelper — the class name is spelled this way) forwards every
+command to the receiver passed to its constructor through `virtual` methods and is `IDisposable`:
+derive from it and override only the commands to change. Example:
+[`ExtensionGeomCLDataConverter.cs`](../../CLData/ExtensionGeomCLDataConverterNet/project/main/ExtensionGeomCLDataConverter.cs).
+
+### IExtensionMainTab
+
+A page of its own among the main tabs of the main window (desktop application on Windows only;
+one page per application). The page takes the left panel; the 3D view stays as the last built-in
+tab showed it. ENCY shows the button from `IExtensionTypeInfoMainTab` without loading the
+extension, loads it when the tab is opened for the first time and keeps it until the application
+closes, the extension is disabled or removed, or a library of extensions is installed or removed;
+the next opening creates the page anew.
+
+| Member | Description |
+|---|---|
+| `CreatePage(Context, out ResultStatus)` | Create the page: one child window in `Context.HostWindowHandle`. Called once, before the first `OnShow` |
+| `OnShow(Context, out ResultStatus)` | The tab has become active, its page is shown |
+| `OnHide(Context, out ResultStatus)` | Another tab has become active, the page is hidden; ENCY takes the focus back from the page itself |
+| `DestroyPage(Context, out ResultStatus)` | Destroy the window of the page on its thread. May return before the window is destroyed: ENCY waits for the window up to 5 seconds, serving the calls the page makes meanwhile, then frees the extension. While the window stays ENCY does not free the extension, though removing its library unloads it anyway |
+
+`IExtensionMainTabContext`: `CamApplication` (`ICamApiApplication*`) and `HostWindowHandle`
+(`int64`; the same from `CreatePage` to `DestroyPage`; ENCY keeps the size of the child window
+equal to the client area of this window). The context lives only during the call.
+
+The page lives on a thread of the extension, and ENCY waits for that thread while it moves the
+focus or closes the page: the thread processes its messages at once and runs long work in the
+background. It must not call ENCY directly — `ICamApiApplicationMainForm.SetActiveMainTab`
+included. `MainTabPageHost` (DotnetHelper) does all of this: `MainTabPageHost.Create(context, app => content)`,
+`CamApplication`, `Dispatcher`, `Handle`, `Dispose()`. Walkthrough:
+[IExtensionMainTab in the guide](../general/extension-entry-points.md#iextensiontypeinfomaintab--iextensionmaintab).
+
+### IExtensionModelFormerItems
+
+Adds buttons to the toolbars of the tabs of the model panel of an operation (job assignment,
+part, restrictions, workpiece) and edits model items. ENCY loads the extension when the panel
+shows an operation that matches its `IExtensionTypeInfoModelFormerItems` and frees it when the
+project is closed or another one is opened. Windows of the extension that edit the operations
+close on `ICamApiHandlerApplicationActiveProjectChanged`: ENCY sends it before it frees the
+operations of the project.
+
+| Member | Description |
+|---|---|
+| `GetButtons(Context, Buttons, out ResultStatus)` | Add the buttons of the tab into `Buttons`. Called when the tab is shown and when the selection of the geometry model changes; ENCY replaces the extension's buttons on the tab with the added ones |
+| `OnClick(ButtonId, Context, out ResultStatus)` | The user pressed the button. ENCY neither locks its interface nor closes the edit session of the model former (`ICamApiModelFormer.BeginEdit`) for the extension |
+| `OnEdit(ModelItem, Context, out ResultStatus)` → `bool` | The user pressed Properties for `ModelItem` (`ICamApiModelItem*`); return `true` when the extension edits the item |
+
+`OnEdit` order: ENCY asks first the extension whose id the item keeps in
+`ICamApiModelItem.ExtensionId` — the extension writes its own `IExtensionTypeInfo.Id` there when it
+adds the item; the id is saved with the project and kept by a copy of the item. With an empty id,
+or when that extension is not installed, returns `false` or fails, ENCY asks the other extensions
+of the tab one by one, and edits the item in its own window when none does.
+
+| Interface | Members |
+|---|---|
+| `IExtensionModelFormerItemsContext` | `CamApplication` (`ICamApiApplication*`; `null` in another application built on the ENCY kernel), `Operation` (`ICamApiTechOperation*`), `ModelFormerType` (`TModelFormerType`: `amfJobAssignment`, `amfPart`, `amfRestrictions`, `amfWorkpiece`), `ModelFormer` (`ICamApiModelFormer*`), `IsModal` (the tab shows its windows modally, and the extension's windows are expected to be modal as well), `Application` (`IUnknown*` — `ICamApiApplication` in ENCY, the host's application interface elsewhere). Lives only during the call: keep the objects taken from it, not the context |
+| `IExtensionModelFormerItemsButtons` | `Add(Id, out ResultStatus)` → `IExtensionModelFormerItemsButton*`; fails when the extension has already added a button with this `Id` in this call |
+| `IExtensionModelFormerItemsButton` | `Id` (read-only), `Caption`, `HintText`, `IconPath` (relative to the folder of the library; empty — no icon), `Enabled` (`true` by default) |
+
+No DotnetHelper wrapper exists for these interfaces; implement them directly:
+
+```csharp
+using CAMAPI.Application;
+using CAMAPI.Extensions;
+using CAMAPI.ModelFormerTypes;
+using CAMAPI.ResultStatus;
+
+public class MyModelItems : IExtension, IExtensionModelFormerItems
+{
+    public IExtensionInfo? Info { get; set; }
+
+    public void GetButtons(IExtensionModelFormerItemsContext context, IExtensionModelFormerItemsButtons buttons,
+        out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        try
+        {
+            var button = buttons.Add("add_my_item", out resultStatus);
+            if (resultStatus.Code == TResultStatusCode.rsError)
+                return;
+            button.Caption = "Add my item";
+            button.HintText = "Adds an item built by the extension";
+        }
+        catch (Exception e)
+        {
+            resultStatus.Code = TResultStatusCode.rsError;
+            resultStatus.Description = e.Message;
+        }
+    }
+
+    public void OnClick(string buttonId, IExtensionModelFormerItemsContext context, out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        // build the item through context.ModelFormer and write Info's type id into its ExtensionId
+    }
+
+    public bool OnEdit(ICamApiModelItem modelItem, IExtensionModelFormerItemsContext context,
+        out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        return false; // let another extension or ENCY edit the item
+    }
+}
+```
+
+### IExtensionToProjectSerializer
+
+Keeps extension-owned files inside the project. ENCY calls it after the core project data. When
+the extension type is disabled or unavailable, ENCY does not call it and keeps the previous files
+unchanged.
+
+| Member | Description |
+|---|---|
+| `NewProjectInitialized(Context, out ResultStatus)` | Initialize state for a newly created empty project before its first save. A loaded snapshot initializes state in `DeserializeFromProject` instead |
+| `SerializeToProject(SaveContext, out ResultStatus)` | Write the state needed to restore this project. Reuse an unchanged file returned by `GetFileNameInSnapshot`, or create one with `GetFileWriteStream`, finish writing it and pass its actual name to `IncludeFileToSnapshot`. Every file of the saved state must be included |
+| `DeserializeFromProject(LoadContext, out ResultStatus)` | First create or reset all runtime state for `ProjectDocumentId`, then look up the files. An empty name means nothing was saved for that purpose, so the defaults stay |
+| `ProjectFinalized(Context, out ResultStatus)` | Release extension state right before the fully constructed project is freed |
+
+| Context | Members |
+|---|---|
+| all four | `ProjectDocumentId` (matches `ICamApiProject.Id`), `ProjectInstanceId` (`UInt64`, stable identity of the live project object; unchanged when `ProjectDocumentId` changes during Save As), `ProjectInstance` (`ICamApiProject*`, valid only during the callback — do not keep it; on load it may not be the active project yet) |
+| `ICamApiExtensionProjectSaveContext` | `SaveMode` (open set: `Project`, `Autosave`, `ForeignProject`, `TunerProject`), `IsNewPlacement` (saving to a different container, including the first save), `GetFileNameInSnapshot(Purpose, out ResultStatus)` → `string` (relative path of the first previous file with that purpose; empty with success when none), `GetFileWriteStream(DesiredInnerFileName, Purpose, Compression, out ActualFileName, out ResultStatus)` → `IStream*` (new file, path relative to this extension's folder; not included until `IncludeFileToSnapshot`), `IncludeFileToSnapshot(FileName, out ResultStatus)` (include a previous file or a finished new one; closes its write stream) |
+| `ICamApiExtensionProjectLoadContext` | `GetFileNameInSnapshot(Purpose, out ResultStatus)` → `string`, `GetFileReadStream(FileName, out ResultStatus)` → `IStream*` (stream lives only during the callback) |
+| `ICamApiExtensionProjectInitializationContext`, `ICamApiExtensionProjectFinalizationContext` | only the three common members |
+
+`Purpose` is optional metadata — it may be empty or shared by several files, and lookup returns the
+first match in snapshot order. Record the names of further files in a manifest of your own and
+look the manifest up by a unique purpose. File names inside one extension's snapshot must be
+unique. With a `Compression` other than `efcNone` the write stream is sequential only: do not seek
+or change its size, and finish writing before `IncludeFileToSnapshot`.
+
+`ExtensionProjectContextHelper` wraps the contexts on `ComWrapper`: `ProjectDocumentId()`,
+`ProjectInstanceId()`, `ProjectInstance()` (dispose it before the callback returns), `SaveMode()`,
+`IsNewPlacement()`, `IsAutosave()`, `IsUsualProjectSave()`, `GetFileNameInSnapshot(purpose)`,
+`GetFileWriteStream(name, purpose[, compression])` → `(Stream Stream, string ActualFileName)`,
+`IncludeFileToSnapshot(fileName)`, `GetFileReadStream(fileName)` → `Stream` — these throw on
+`rsError`; the `Try…` variants return the status instead. `ExtensionProjectSaveModes` holds the
+save-mode strings (`Project`, `Autosave`, `ForeignProject`, `TunerProject`, `MachineSetup`).
+
+```csharp
+// members of a class implementing IExtension, IExtensionToProjectSerializer;
+// MyState is your own serializable class, the field is: private MyState _state = new();
+public void SerializeToProject(ICamApiExtensionProjectSaveContext saveContext, out TResultStatus resultStatus)
+{
+    resultStatus = default;
+    try
+    {
+        using var context = ComWrapper.Create(saveContext);
+        var (stream, fileName) = context.GetFileWriteStream("state.json", "manifest", TExtensionFileCompression.efcNormal);
+        using (stream)
+            JsonSerializer.Serialize(stream, _state);
+        context.IncludeFileToSnapshot(fileName);
+    }
+    catch (Exception e)
+    {
+        resultStatus.Code = TResultStatusCode.rsError;
+        resultStatus.Description = e.Message;
+    }
+}
+
+public void DeserializeFromProject(ICamApiExtensionProjectLoadContext loadContext, out TResultStatus resultStatus)
+{
+    resultStatus = default;
+    _state = new MyState(); // reset first
+    try
+    {
+        using var context = ComWrapper.Create(loadContext);
+        var fileName = context.GetFileNameInSnapshot("manifest");
+        if (fileName.Length == 0)
+            return; // nothing saved: the defaults stay
+        using var stream = context.GetFileReadStream(fileName);
+        _state = JsonSerializer.Deserialize<MyState>(stream) ?? new MyState();
+    }
+    catch (Exception e)
+    {
+        resultStatus.Code = TResultStatusCode.rsError;
+        resultStatus.Description = e.Message;
+    }
+}
+```
+
+Example (manifest, reuse of unchanged files, Save As): [`ProjectSerializer.cs`](../../Project/ExtensionProjectSaveLoadNet/project/main/ProjectSerializer.cs).
+
+### IExtensionLibraryBuilder — building an extension library
+
+An extension of the `library_builder` group creates builders of extension libraries for one
+source language. List them with `GetExtensionTypeInfos("library_builder")`, get one with
+`GetSingletonExtension(id)` and query `IExtensionLibraryBuilder` from it. Known id:
+`Extension.LibraryBuilder.CSharp` — a C# project with one `*.csproj` and `*.cs` files, compiled
+without the .NET SDK installed; of the `*.csproj` only assembly references and compiler options are
+used, the CAMAPI SDK package is replaced with the API assemblies of this ENCY, and any other
+`PackageReference` or `ProjectReference` is reported as `ELB0006`.
+
+| Interface | Members |
+|---|---|
+| `IExtensionLibraryBuilder` | `CreateBuilder(out ResultStatus)` → `ICamApiExtensionLibraryBuilder*`; fails with the reason when the build environment of the language is not usable |
+| `ICamApiExtensionLibraryBuilder` | `ProjectPath` (full path to the project folder or its project file), `OutputFolder` (empty — the `bin` subfolder of the project; a relative path is taken from the project folder; two builds must not write into one folder at once), `Run(out ResultStatus)` → `ICamApiExtensionLibraryBuild*` (returns at once; fails while the previous build of this builder runs) |
+| `ICamApiExtensionLibraryBuild` | `State` (`TExtensionLibraryBuildState`), `WaitFor(Timeout)` → `bool` (milliseconds, negative — no limit; `true` when the build has ended), `Cancel(out ResultStatus)` (does nothing once the build has ended or started writing its files), `Diagnostics`, `LibraryPath`, `SettingsPath` (empty unless the build succeeded, or when the project has no `*.settings.json`) |
+| `ICamApiExtensionLibraryBuildDiagnosticList` | `Count()`, `Get(Index)`, `Text()` — all messages, one per line (`"full path(line,col): error CS0246: text"` or `"error ELB0001: text"`); informational compiler messages are not included |
+| `ICamApiExtensionLibraryBuildDiagnostic` | `Severity` (`elbdsError` — prevents the build, `elbdsWarning`), `Code`, `FilePath`, `Line`, `Column` (one-based; 0 when not bound to a line), `Description` |
+
+`TExtensionLibraryBuildState`: `elbsRunning`, `elbsSucceeded` (the library and its
+`*.settings.json` are in the output folder), `elbsFailed`, `elbsCancelled` (for both, the files in
+the output folder are as they were before the build).
+
+Builder codes: `ELB0001` — `ProjectPath` is not a full path, does not exist or has no `*.csproj`;
+`ELB0002` — several `*.csproj`; `ELB0003` — the project file cannot be read; `ELB0004` — no `*.cs`
+files; `ELB0005` — a referenced assembly is not found or is not a .NET assembly; `ELB0006` — an
+unsupported project item is ignored; `ELB0007` — the project's `*.settings.json` is ambiguous or
+its `module_path`, read next to the built library, does not point to it; `ELB0008` — the library
+file in the output folder is busy, loaded by ENCY; `ELB0009` — the files cannot be written to the
+output folder; `ELB0010` — internal error of the builder.
+
+A library loaded from the output folder keeps its file busy: release it with
+`IExtensionManager.FreeLibrary(LibraryPath)`, or build into another folder before the next `Run`
+and remove the registration of the previous folder with `UnRegisterLibrary`.
+
+```csharp
+using var builderExtensionCom = LibraryBuilderExtensionHelper.GetCSharpLibraryBuilder();
+using var builderCom = builderExtensionCom.CreateBuilder();   // throws when the C# environment is not usable
+builderCom.SetProjectPath(@"C:\Sources\MyExtension");
+builderCom.SetOutputFolder("");                                // the bin subfolder of the project
+
+using var buildCom = builderCom.Run();
+buildCom.WaitFor(-1);
+if (buildCom.GetState() != TExtensionLibraryBuildState.elbsSucceeded)
+{
+    using var diagnosticsCom = buildCom.GetDiagnostics();
+    throw new Exception(diagnosticsCom.GetText());
+}
+
+using var managerCom = ExtensionManagerHelper.GetInstance();
+using var libraryInfoCom = managerCom.RegisterLibrary(TStorageType.stCurrentUser, buildCom.GetSettingsPath());
+```
+
+Helpers: `LibraryBuilderExtensionHelper` (`Group`, `CSharpId`, `GetLibraryBuilder(id)`,
+`GetCSharpLibraryBuilder()`, `CreateBuilder()`), `ExtensionLibraryBuilderHelper`
+(`GetProjectPath`/`SetProjectPath`, `GetOutputFolder`/`SetOutputFolder`, `Run()`,
+`TryRun(out status)`), `ExtensionLibraryBuildHelper` (`GetState`, `WaitFor`, `Cancel`,
+`GetDiagnostics`, `GetLibraryPath`, `GetSettingsPath`), `ExtensionLibraryBuildDiagnosticListHelper`
+(`Count`, `GetItem`, `GetText`), `ExtensionLibraryBuildDiagnosticHelper` (`GetSeverity`, `GetCode`,
+`GetFilePath`, `GetLine`, `GetColumn`, `GetDescription`).
 
 ---
 
@@ -517,8 +1142,8 @@ interface.
 | `CheckEnvironment(languageSettings, out ret)` | Verify the toolchain is usable (compiler reachable, references resolvable). `rsError` + `Description` on failure |
 | `SetupEnvironment(languageSettings, out ret)` | Try to repair the environment so `CheckEnvironment` passes; no-op for languages needing no external tooling |
 | `AddCommand(data)` | Feed one recorded command (`ICamApiMacroCommandData`) into the builder |
-| `AddCommandSetDriveFaceItemProperties(...)` | Record a drive-face item property change. Separate from `AddCommand` because it carries a **string list** (`Faces`), which the scalar command bag cannot hold |
-| `AddCommandAddFixture(operationGuid, addType)` | Record an "add fixture" command (`TFixtureAddType`: 0 = Chuck, 1 = Vise, 2 = Clamp, 3 = Node) |
+| `AddCommandSetDriveFaceItemProperties(OperationGuid, ItemCaption, AlternateFrontSide, AlternateStreamlines, StepAmount, StepMethod, CurvesDistribution, Stock, Faces, ItemPointer)` | Record a drive-face item property change. Separate from `AddCommand` because it carries a **string list** (`Faces`, `IListString*`), which the scalar command bag cannot hold. `StepMethod` and `CurvesDistribution` are integer ordinals of enums the API does not publish; `ItemPointer` identifies the edited item (0 — not provided) |
+| `AddCommandAddFixture(operationGuid, addType)` | Record an "add fixture" command (`TFixtureAddType`: `aftChuck` = 0, `aftVise` = 1, `aftClamp` = 2, `aftNode` = 3) |
 | `CreateMacro(context, mainSettings, languageSettings, out ret)` → `string` | Generate the macro **source** from the accumulated commands; returns its path. A new file each call — not yet runnable |
 | `Build(id, caption, description, macroPath, out ret)` → `string` | Compile the source into something ENCY can execute. Stateless |
 | `OpenInEditor(macroPath, context, out ret)` | Open the source for editing in whatever is native for the language (project folder in VS Code, host scripting IDE, …) |
@@ -535,7 +1160,7 @@ interface.
 
 ## IExtensionLogger
 
-`IExtensionLogger` is the unified logging sink for the extension system. Obtain it via `ExtensionManagerHelper.Logger()` or from `IExtensionManager.Logger`.
+`IExtensionLogger` is the unified logging sink for the extension system. Obtain it via `ExtensionManagerHelper.Logger()` or from `IExtensionManager.Logger`. `ExtensionLoggerHelper` has a method of the same name for each member below, called on the `ComWrapper<IExtensionLogger>` directly. The event types are listed in [TLogEventType](application.md#tlogeventtype--logitem).
 
 | Method | Level | Notes |
 |---|---|---|
@@ -547,22 +1172,108 @@ interface.
 | `Error(message)` | Error | Non-recoverable failures. |
 | `Log(event)` | Any | Low-level: supply a `LogItem` struct with event type and message directly. |
 | `IsEventTypeActive(EventType)` | — | Returns `true` if the given `TLogEventType` is currently being collected. Use to skip expensive message construction. |
-| `Notify(eventType, message, title)` | Any | Sends a visible notification to the user in the main application UI in addition to writing to the log. |
+| `Notify(eventType, message, Title)` | Any | Sends a visible notification to the user in the main application UI in addition to writing to the log. **Obsolete:** `ICamApiNotificationManager.Add` (from `ICamApiApplication.GetNotificationManager`) shows the same notification and returns its key and status. |
 
 **Usage example:**
 
 ```csharp
 using var loggerCom = ExtensionManagerHelper.Logger();
-if (loggerCom.IsNull) throw new Exception("Logger unavailable");
+if (loggerCom.IsNull)
+    throw new Exception("Logger unavailable");
 
-loggerCom.Invoke(log =>
+var values = new[] { 1, 2, 3 };
+if (loggerCom.IsEventTypeActive(TLogEventType.leDebug))
+    loggerCom.Debug("Values: " + string.Join(", ", values));
+
+loggerCom.Info("Toolpath calculation started");
+loggerCom.Warning("No geometry assigned — using defaults");
+loggerCom.Error("CLD receiver is null");
+```
+
+---
+
+## Enumerations
+
+### TExtensionLoaderType
+
+| Value | Meaning |
+|---|---|
+| `eltManagedDll` (0) | Managed DLL, loaded and unloaded by the API |
+| `eltNativeDll` (1) | Native DLL, loaded and unloaded by the API |
+| `eltCore` (2) | Core extension, included in the core of the main application |
+
+### TExtensionUnloadMode
+
+The settings file sets it in `unload_mode` (the examples use `"umBeforeProgramFinalization"`).
+
+| Value | Meaning |
+|---|---|
+| `umJustAfterExecution` (0) | Unload the extension just after its method has run |
+| `umBeforeProgramFinalization` (1) | Unload only before the main application finalizes |
+| `umManuallyFromUI` (2) | Unload through the user interface or before the main application finalizes |
+
+### TExtensionLicenseStatus
+
+Result of checking the `*.license` sidecar of a library (`IExtensionLibraryInfo.LicenseStatus`).
+
+| Value | Meaning |
+|---|---|
+| `lsUnsigned` (0) | No sidecar next to the `*.settings.json`: the library was not published through the store. A native library is loaded as before. A .NET one is loaded when its license stamp matches the license ENCY runs on, it is signed by the vendor of ENCY, or it carries no SDK stamp and is built with an SDK that predates it |
+| `lsValid` (1) | The sidecar is signed by a trusted key and matches the files on disk |
+| `lsMalformed` (2) | The sidecar cannot be read: broken JSON, unsupported `formatVersion` or algorithm |
+| `lsUnknownKey` (3) | The sidecar is signed by a key that is not trusted |
+| `lsBadSignature` (4) | The signature does not match the payload |
+| `lsFileMismatch` (5) | The signature is valid, but a file on disk differs from the one listed in the payload |
+| `lsNoEntitlement` (6) | The extension is paid, but there is no license container for it |
+| `lsNoStamp` (7) | No sidecar and the .NET module carries no license stamp — built with the new SDK without an ENCY license, or not referencing `CAMAPI.Extensions` at all — and is not signed by the vendor of ENCY, so it is not loaded (a module built with an SDK older than the SDK stamp is loaded instead). Also the module of a paid extension that carries no SDK stamp, even next to its sidecar |
+| `lsStampMismatch` (8) | No sidecar and the license stamp of the .NET module names another company or license than the one ENCY runs on, and the module is not signed by the vendor of ENCY, so it is not loaded |
+
+### TExtensionFileCompression
+
+Compression of a file created by `ICamApiExtensionProjectSaveContext.GetFileWriteStream`:
+`efcNone` (0), `efcFastest` (1), `efcNormal` (2), `efcMax` (3).
+
+`TStorageType` and `TStorageField` are in [IExtensionStorage / TStorageType](#iextensionstorage--tstoragetype);
+`TExtensionLibraryBuildState` and `TExtensionLibraryBuildDiagnosticSeverity` in
+[IExtensionLibraryBuilder](#iextensionlibrarybuilder--building-an-extension-library).
+
+---
+
+## Tech solvers (CAMAPI.TechSolvers)
+
+`CAMAPI.TechSolvers` holds stand-alone solver objects that ENCY provides as system extensions —
+they are called by extensions, not implemented by them. `ICamApiPointSnapper`,
+`ICamApiEdgeAnalyzer`, `ICamApiShapeAnalyzer` and their `ICamApiFaceListBuilder` /
+`ICamApiPoint3DList` are documented in [geometry.md](geometry.md).
+
+### ICamApiRouteVoyager — optimal route between points
+
+| Member | Description |
+|---|---|
+| `GroupByPlanes` (read/write) | Group points by planes |
+| `AddPoint5D(point)` → `int` | Add a `TST5DPoint` to the route; returns its index |
+| `GetOptimalRoute(callback_, out ResultStatus)` | Find the optimal route between the points and call `callback_.ExecuteAction(index)` for each point |
+
+The caller implements `ICamApiRouteVoyagerGetOptimalRouteCallback.ExecuteAction(index)`.
+`RouteVoyagerHelper.Create()` makes a new instance (system extension `Extension.Helper.RouteVoyager`);
+the voyager keeps its points and `GroupByPlanes` and has no reset, so create one per route. The
+helper also has `GroupByPlanes()` / `SetGroupByPlanes(value)`, `AddPoint5D(point)` and
+`GetOptimalRoute(callback)`, which throws on `rsError`.
+
+```csharp
+using var voyagerCom = RouteVoyagerHelper.Create();
+voyagerCom.SetGroupByPlanes(true);
+foreach (var point in points)          // IEnumerable<TST5DPoint>
+    voyagerCom.AddPoint5D(point);
+
+var collector = new RouteCollector();
+voyagerCom.GetOptimalRoute(collector);
+// collector.Order: indices of the points in route order
+
+class RouteCollector : ICamApiRouteVoyagerGetOptimalRouteCallback
 {
-    if (log.IsEventTypeActive(TLogEventType.leDebug))
-        log.Debug($"Processing operation: {operation.Name}");
+    public List<int> Order { get; } = new();
 
-    log.Info("Toolpath calculation started");
-    log.Warning("No geometry assigned — using defaults");
-    log.Error("CLD receiver is null");
-    log.Notify(TLogEventType.leInfo, "Export complete", "My Extension");
-});
+    public void ExecuteAction(int index) => Order.Add(index);
+}
 ```

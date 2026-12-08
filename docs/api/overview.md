@@ -16,10 +16,15 @@ CAMAPI is the in-process plugin API. Your plugin (DLL) is loaded by ENCY and cal
 | Project, Technologist, Operations | [api/project.md](project.md) |
 | Geometry (model, import, B-rep, sketcher) | [api/geometry.md](geometry.md) |
 | CAD modelling (sketch, extrude, revolve, cut, fillet) | [api/cad.md](cad.md) |
+| PMI (dimensions, tolerances, notes, threads) | [api/pmi.md](pmi.md) |
 | Feature recognition (holes, pockets, …) | [api/feature-finder.md](feature-finder.md) |
+| 2.5D features of drawings | [api/feature25d.md](feature25d.md) |
 | Tools & Machine | [api/tools-machine.md](tools-machine.md) |
-| NC Generation & Simulation | [api/nc-simulation.md](nc-simulation.md) |
+| MachineKit files (`.mKit` tool libraries) | [api/machine-kit.md](machine-kit.md) |
+| NC Generation & Simulation, model formers, reading the workpiece back | [api/nc-simulation.md](nc-simulation.md) |
+| Simulation scene for an outside renderer | [api/simulation-scene.md](simulation-scene.md) |
 | Probing Operations (measuring cycles) | [api/probing.md](probing.md) |
+| PLM integration | [api/plm.md](plm.md) |
 | Application, Events, Logger | [api/application.md](application.md) |
 | Macros (record, build, replay) | [api/application.md](application.md#icamapimacromanager) · [macros/](../macros/README.md) |
 | UI (dialogs, viewport, custom 3D rendering) | [api/ui.md](ui.md) |

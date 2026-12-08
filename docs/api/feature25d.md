@@ -1,0 +1,556 @@
+# 2.5D Features of Drawings — CAMAPI Reference
+
+> Read the 2.5D features of the drawings (SCAD drawings) in the geometry tree: the outline of the part, holes, pockets, windows, slots, bosses and turned features — their levels, section loops, wall and edge attributes, array members, shapes — plus the part itself with its stock thickness, and the annotations (PMI) bound to each of them. You need it to build machining from a drawing: the feature gives the geometry in its own LCS, the bound annotations give tolerances, threads and roughness. Read only.
+
+**Namespace:** `CAMAPI.Feature25D`; the feature types are in `CAMAPI.FeatureFinder`, the annotations in `CAMAPI.Pmi`
+**Helper:** `Feature25DHelper` in `CAMAPI.DotnetHelper.Feature25D` (a namespace of its own, add the `using`); `GetFeaturesByType` in `FeatureFinderHelper`; the annotations — the Pmi helpers ([pmi.md](pmi.md))
+**Over IPC:** not available. These interfaces are in process only: CAMIPC does not give them, and there is no `CAMIPC.Feature25D` library
+**Related:** [feature-finder.md](feature-finder.md) (`ICamApiFeature`, `ICamApiFeatureFinder`), [pmi.md](pmi.md) (`ICamApiPmi`, `ICamApiPmiCallout`), [geometry.md §9](geometry.md#9-icamapicurve-and-icamapicurve5d) (`ICamApiCurve`)
+
+---
+
+## Table of Contents
+
+1. [Concepts and conventions](#1-concepts-and-conventions)
+2. [Getting the features](#2-getting-the-features)
+3. [ICamApi25DFeature](#3-icamapi25dfeature)
+4. [Levels and loops](#4-levels-and-loops)
+5. [Shapes: ICamApi25DRectangle, ICamApi25DSlot](#5-shapes-icamapi25drectangle-icamapi25dslot)
+6. [Turned features: ICamApi25DTurned, ICamApi25DSpan](#6-turned-features-icamapi25dturned-icamapi25dspan)
+7. [Annotations: ICamApi25DPmiBinding](#7-annotations-icamapi25dpmibinding)
+8. [ICamApi25DPart](#8-icamapi25dpart)
+9. [Enum reference](#9-enum-reference)
+10. [Full example](#10-full-example)
+11. [Pitfalls](#11-pitfalls)
+
+---
+
+## 1. Concepts and conventions
+
+```
+ICamApiFeatureFinder.GetFeaturesByType(caft25D…)
+  ├─ ICamApiFeature  (FeatureType caft25DOutline..caft25DTurned)
+  │    └─ (QI) ICamApi25DFeature
+  │         ├─ Level[i]   → ICamApi25DLevel
+  │         │                 ├─ Outer      → ICamApi25DLoop → GetCurve() → ICamApiCurve
+  │         │                 └─ Island[j]  → ICamApi25DLoop
+  │         ├─ Rectangle  → ICamApi25DRectangle   (ca25shRectangle, ca25shRoundedRectangle)
+  │         ├─ Slot       → ICamApi25DSlot        (ca25shSlot)
+  │         ├─ Turned     → ICamApi25DTurned → Span[i] → ICamApi25DSpan   (caft25DTurned)
+  │         ├─ Callout    → ICamApiPmiCallout (+ ICamApiPmiThreadDesignation)
+  │         └─ Pmi[i]     → ICamApi25DPmiBinding → Pmi → ICamApiPmi
+  └─ ICamApiFeature  (FeatureType caft25DPart)
+       └─ (QI) ICamApi25DPart
+            └─ Pmi[i]     → ICamApi25DPmiBinding
+```
+
+- **Feature types.** `caft25DOutline` — the outer contour of the part (the material inside). `caft25DHole`, `caft25DPocket`, `caft25DSlot`, `caft25DWindow` — cuts: the material inside the loops is removed between the levels. `caft25DBoss` — a body: the material inside stays. `caft25DTurned` — a turned feature ([§6](#6-turned-features-icamapi25dturned-icamapi25dspan)). `caft25DPart` — the part of the drawing: thickness, size and general annotations ([§8](#8-icamapi25dpart)).
+- **A copy, not the drawing.** The features are a copy taken when the drawing was exported, not the drawing itself. The feature finder does not recognize them.
+- **Geometry** is in the feature LCS (`ICamApiFeature.Lcs`, helper `Lcs()`): Z is the tool access direction, out of the material. Lengths are in project units, angles in degrees.
+- **Indexes** are `0..Count-1`; an index outside is an error.
+- **Absent items.** An interface property or result is nil when the item is absent: the helper returns a null wrapper — check `.IsNull`. A string is empty when absent; COM interop gives `null` for it, the helpers return `""`.
+- **Texts "for the log"** (`Assumption`, `Note`, `Title`) explain the analysis: they come in English, are not localized, and are not for the user interface and not for parsing.
+- **Live objects and copies.** `ICamApi25DFeature` and `ICamApi25DPart` are one object per feature and give its current data. The objects got from them — levels, loops, annotations, the shape, the turned surfaces — are copies taken at the call and do not change.
+- **Change.** The data change when the drawing is exported again, and so does `ICamApiFeatureFinder.UpdateStamp`. Read a feature in one pass on the main thread (the export runs there too); read it again when `UpdateStamp` changes.
+
+---
+
+## 2. Getting the features
+
+The features are listed by `ICamApiFeatureFinder.GetFeaturesByType` with a `caft25D…` type; each item is an `ICamApiFeature` that you cast to `ICamApi25DFeature` (or `ICamApi25DPart` for `caft25DPart`). The cast back to `ICamApiFeature` works too.
+
+```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.DotnetHelper.Feature25D;
+using CAMAPI.FeatureFinder;
+
+using var applicationCom = ComWrapper.Create(context.CamApplication);
+using var projectCom = applicationCom.GetActiveProject();
+using var finderCom = projectCom.FeatureFinder();             // ComWrapper<ICamApiFeatureFinder>
+if (!finderCom.IsUpdating())
+{
+    using var listCom = finderCom.GetFeaturesByType(TCamApiFeatureType.caft25DHole);
+    foreach (var featureCom in listCom.Enumerate())             // each item is disposed by the enumerator
+    {
+        using var featureCom25 = featureCom.As25DFeature();     // ComWrapper<ICamApi25DFeature>
+        if (featureCom25.IsNull)
+            continue;
+        Console.WriteLine($"{featureCom.Caption()}: {featureCom25.Shape()}, {featureCom25.LevelCount()} levels");
+    }
+}
+```
+
+The snippets below use `featureCom25`, a `ComWrapper<ICamApi25DFeature>` got this way, and `using CAMAPI.Feature25D;` for the enums.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `GetFeaturesByType(featureType)` on `ComWrapper<ICamApiFeatureFinder>` | `ComWrapper<ICamApiFeatureList>` | With `caft25DOutline..caft25DPart`: the features of the drawings in the geometry tree. While recognition is running (`IsUpdating()` is `true`) the call fails with `rsError` — the helper throws; ask again when `IsUpdating()` is `false` |
+| `As25DFeature()` on `ComWrapper<ICamApiFeature>` | `ComWrapper<ICamApi25DFeature>` | The feature of a drawing; null wrapper when it is not one (`caft25DOutline..caft25DTurned`) |
+| `As25DPart()` on `ComWrapper<ICamApiFeature>` | `ComWrapper<ICamApi25DPart>` | The part of a drawing; null wrapper when it is not one (`caft25DPart`) |
+| `AsInstanceOf<ICamApiFeature>()` on `ComWrapper<ICamApi25DFeature>` or `ComWrapper<ICamApi25DPart>` | `ComWrapper<ICamApiFeature>?` | Back to the feature: `Id()`, `Caption()`, `FeatureType()`, `Lcs()` — see [feature-finder.md §6](feature-finder.md#6-icamapifeature--the-base-feature) |
+
+Call `GetFeaturesByType` on the main thread only: there the list is checked against the geometry tree (a drawing removed from the tree, also to the undo bin, leaves it and `UpdateStamp` changes), and there it changes (the tree, an export of a drawing). From another thread the list is read without synchronization and may change during the call.
+
+> **Direct access (IDL):** `ICamApiFeatureFinder.GetFeaturesByType(FeatureType, out TResultStatus)` → `ICamApiFeatureList`; QI `ICamApiFeature` → `ICamApi25DFeature` / `ICamApi25DPart`.
+
+---
+
+## 3. ICamApi25DFeature
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `DrawingNode()` | `string` | Full name of the drawing node in the geometry tree; the same at the part of the drawing (`ICamApi25DPart`) |
+| `PlaneId()` | `long` | Drawing plane in SCAD |
+| `DrawingFeatureId()` | `int` | Number of the feature in the drawing model; kept on repeated analysis, as `ICamApiFeature.Id` |
+| `Shape()` | `TCamApi25DShape` | Shape of the section |
+| `GetRectangle()` | `ComWrapper<ICamApi25DRectangle>` | Shape `ca25shRectangle`, `ca25shRoundedRectangle`: its sizes; null wrapper otherwise |
+| `GetSlot()` | `ComWrapper<ICamApi25DSlot>` | Shape `ca25shSlot`: its sizes; null wrapper otherwise |
+| `GetTurned()` | `ComWrapper<ICamApi25DTurned>` | Turned feature (`caft25DTurned`): title and surfaces; null wrapper otherwise |
+| `IsIncomplete()` | `bool` | Some level is an assumption (see `Assumption`) |
+| `IsAmbiguous()` | `bool` | The views of the drawing disagree about some level |
+| `GetCallout()` | `ComWrapper<ICamApiPmiCallout>` | Summary of the callouts of the feature as the drawing analysis resolved them: the thread (an assumed one too, without a designation on the drawing — see `Assumption`), the screw, the depth, through, counterbore, countersink, chamfer, the diameter with its fit; values as written. The thread is `ICamApiPmiThreadDesignation` on the same object (`AsPmiThreadDesignation()`). The annotations it is made from are `Pmi`. Null wrapper when the drawing gives nothing; the outer contour of the part gives only its chamfer |
+| `ThreadLength()` | `double` | Length of the thread from the entry along Z by the drawing geometry; 0 — no thread, or it goes the full depth |
+| `LevelCount()` | `int` | Levels from the top, heights decrease; the section of level `i` lies between levels `i` and `i+1` |
+| `GetLevel(index)` | `ComWrapper<ICamApi25DLevel>` | Level `index` |
+| `PlaceCount()` | `int` | Members of the feature: an array (`4X…`); one member — a single feature |
+| `PlaceOffsetX(index)` | `double` | Offset of member `index` along LCS X |
+| `PlaceOffsetY(index)` | `double` | Offset of member `index` along LCS Y |
+| `PlaceRotation(index)` | `double` | Rotation of member `index` |
+| `AssumptionCount()` | `int` | Assumptions made by the analysis |
+| `Assumption(index)` | `string` | Assumption `index`, for the log |
+| `SourceObjectCount()` | `int` | Drawing objects the feature was found from: edges and annotations |
+| `SourceObjectId(index)` | `long` | Drawing object `index` |
+| `PmiCount()` | `int` | Annotations of the feature with their roles |
+| `GetPmi(index)` | `ComWrapper<ICamApi25DPmiBinding>` | Annotation `index` ([§7](#7-annotations-icamapi25dpmibinding)) |
+
+The callout summary is an `ICamApiPmiCallout` on an object of its own, without `ICamApiPmi`; read it with the helpers of [pmi.md §5](pmi.md#5-parsed-callouts-values-and-thread-designations) (`using CAMAPI.DotnetHelper.PmiParsed;`).
+
+### Array members
+
+A point `p` of the loops goes to `R(PlaceRotation[i]) p + (PlaceOffsetX[i], PlaceOffsetY[i])` in the LCS XY plane: the rotation about the LCS origin, counterclockwise looking from +Z, then the offset. Member 0 has zero rotation and offset.
+
+```csharp
+using var levelCom = featureCom25.GetLevel(0);
+using var outerCom = levelCom.GetOuter();
+if (!outerCom.IsNull)
+{
+    using var curveCom = outerCom.GetCurve();
+    if (!curveCom.IsNull)
+    {
+        var p = curveCom.GetPoint(curveCom.TMin());              // a point of the loop, feature LCS
+        var placeCount = featureCom25.PlaceCount();
+        for (var i = 0; i < placeCount; i++)
+        {
+            var a = featureCom25.PlaceRotation(i) * Math.PI / 180;   // degrees
+            var x = p.X * Math.Cos(a) - p.Y * Math.Sin(a) + featureCom25.PlaceOffsetX(i);
+            var y = p.X * Math.Sin(a) + p.Y * Math.Cos(a) + featureCom25.PlaceOffsetY(i);
+            Console.WriteLine($"member {i}: ({x:0.###}, {y:0.###}, {p.Z:0.###})");
+        }
+    }
+}
+```
+
+---
+
+## 4. Levels and loops
+
+### ICamApi25DLevel
+
+A level of a feature and its section down to the next level.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `Height()` | `double` | Height along the LCS Z axis, resolved: stock levels by the stock of the drawing (`ICamApi25DPart.Thickness`). You may recompute it by your own stock with `Reference` and `Offset` (the reference is taken along this feature's Z axis) |
+| `Reference()` | `TCamApi25DLevelReference` | What the height is measured from |
+| `Offset()` | `double` | Offset from the reference; for `ca25lrValue` the same as `Height` |
+| `ReferenceFeatureId()` | `string` | For `ca25lrFeature`: `Id` of that feature (`ICamApiFeature.Id`); empty otherwise, and — for a feature read from an old file — while its SCAD project is not known |
+| `ReferenceLevel()` | `int` | For `ca25lrFeature`: index of its level; -1 otherwise |
+| `IsKnown()` | `bool` | `false` — the drawing does not define the level, the height is an assumption |
+| `IsAmbiguous()` | `bool` | The views of the drawing disagree about the level |
+| `GetOuter()` | `ComWrapper<ICamApi25DLoop>` | Outer loop of the section down to the next level (the same as above, if the walls go on); null wrapper — no section (the last level) |
+| `IslandCount()` | `int` | Islands of the section; none without `Outer` |
+| `GetIsland(index)` | `ComWrapper<ICamApi25DLoop>` | Island `index` of the section |
+
+How `Height` follows from `Reference` and `Offset` — see [`TCamApi25DLevelReference`](#tcamapi25dlevelreference).
+
+### ICamApi25DLoop
+
+A closed loop of a section (`Outer`, `Island`): a curve and the attributes of its segments.
+
+Direction: the material is on the left looking from +Z of the LCS. The outer loop of a body (`caft25DOutline`, `caft25DBoss`) goes counterclockwise, of a cut (`caft25DHole`, `caft25DPocket`, `caft25DSlot`, `caft25DWindow`) clockwise; islands go the other way.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `GetCurve()` | `ComWrapper<ICamApiCurve>` | The loop in the feature LCS, at Z = `Height` of its level: lines and arcs. A new copy on every call — you may change it, for example `Inverse()`. Null wrapper — the loop could not be built; `SegmentCount` is 0 then |
+| `SegmentCount()` | `int` | Segments of the loop as in the drawing (a full circle is one segment) |
+| `SegmentStartParameter(index)` | `double` | Curve parameter where segment `index` starts |
+| `SegmentEndParameter(index)` | `double` | Curve parameter where segment `index` ends |
+| `SegmentIsOpen(index)` | `bool` | Open side: no wall, the tool enters from outside |
+| `SegmentDraftAngle(index)` | `double` | Wall draft from the Z axis: 0 — vertical, > 0 — the section narrows with depth |
+| `SegmentTopEdgeTreatment(index)` | `TCamApi25DEdgeTreatment` | Treatment of the upper edge of the wall |
+| `SegmentTopEdgeSize(index)` | `double` | Size of the upper edge treatment: chamfer leg or fillet radius; 0 — none |
+| `SegmentBottomEdgeTreatment(index)` | `TCamApi25DEdgeTreatment` | Treatment of the lower edge of the wall |
+| `SegmentBottomEdgeSize(index)` | `double` | Size of the lower edge treatment; 0 — none |
+| `CircleDiameter()` | `double` | The loop, outer or an island, is one full circle: its diameter (a step of a hole, a round island); otherwise 0 |
+
+Segment `i` is the part of the curve — as `GetCurve` gives it, before any change of yours — from `SegmentStartParameter(i)` to `SegmentEndParameter(i)` along the curve. A segment may cross the seam of the curve (the seam is not always at a segment end): `End < Start` means `Start..TMax`, then `TMin..End`. A one-segment loop (a circle) is `TMin..TMax` or, when `End = Start`, the whole curve from `Start`.
+
+```csharp
+using var outerCom = levelCom.GetOuter();
+if (!outerCom.IsNull)
+{
+    var segmentCount = outerCom.SegmentCount();
+    for (var s = 0; s < segmentCount; s++)
+    {
+        Console.WriteLine($"segment {s}: t {outerCom.SegmentStartParameter(s):0.###}..{outerCom.SegmentEndParameter(s):0.###}" +
+                          (outerCom.SegmentIsOpen(s) ? ", open" : "") +
+                          $", draft {outerCom.SegmentDraftAngle(s)}" +
+                          $", top {outerCom.SegmentTopEdgeTreatment(s)} {outerCom.SegmentTopEdgeSize(s)}" +
+                          $", bottom {outerCom.SegmentBottomEdgeTreatment(s)} {outerCom.SegmentBottomEdgeSize(s)}");
+    }
+}
+```
+
+---
+
+## 5. Shapes: ICamApi25DRectangle, ICamApi25DSlot
+
+A copy taken at the call. A circle (`ca25shCircle`) has no shape object: its diameter is `CircleDiameter` of the loops of the levels.
+
+### ICamApi25DRectangle (`ca25shRectangle`, `ca25shRoundedRectangle`)
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `Width()` | `double` | Width: the shorter side |
+| `Length()` | `double` | Length: the longer side |
+| `CornerRadius()` | `double` | Corner radius; 0 for `ca25shRectangle` |
+| `Direction()` | `double` | Direction of the length from LCS X, counterclockwise looking from +Z, 0..180 |
+
+### ICamApi25DSlot (`ca25shSlot`)
+
+A slot with rounded ends.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `Width()` | `double` | Width: the diameter of the ends |
+| `Length()` | `double` | Length from end to end |
+| `Direction()` | `double` | Direction of the length from LCS X, counterclockwise looking from +Z, 0..180 |
+
+```csharp
+switch (featureCom25.Shape())
+{
+    case TCamApi25DShape.ca25shRectangle:
+    case TCamApi25DShape.ca25shRoundedRectangle:
+    {
+        using var rectangleCom = featureCom25.GetRectangle();
+        Console.WriteLine($"{rectangleCom.Length()} x {rectangleCom.Width()} R{rectangleCom.CornerRadius()} at {rectangleCom.Direction()} deg");
+        break;
+    }
+    case TCamApi25DShape.ca25shSlot:
+    {
+        using var slotCom = featureCom25.GetSlot();
+        Console.WriteLine($"slot {slotCom.Length()} x {slotCom.Width()} at {slotCom.Direction()} deg");
+        break;
+    }
+}
+```
+
+---
+
+## 6. Turned features: ICamApi25DTurned, ICamApi25DSpan
+
+A turned feature (`caft25DTurned`) has no levels; `GetTurned()` gives its surfaces, a copy taken at the call. Its LCS: the origin on the axis at the left end, Z — the axis.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `Title()` | `string` | Title made by the drawing analysis, for the log |
+| `SpanCount()` | `int` | Surfaces along the axis |
+| `GetSpan(index)` | `ComWrapper<ICamApi25DSpan>` | Surface `index` |
+
+`ICamApi25DSpan` is a surface from `StartZ` to `EndZ` along the axis, radius `StartRadius` at `StartZ` to `EndRadius` at `EndZ`: a cylinder, a cone, or — when `StartZ = EndZ` — a ring face.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `StartZ()` | `double` | Start along the axis |
+| `EndZ()` | `double` | End along the axis |
+| `StartRadius()` | `double` | Radius at `StartZ` |
+| `EndRadius()` | `double` | Radius at `EndZ` |
+| `IsInner()` | `bool` | Inner surface (a bore) |
+
+```csharp
+using var turnedCom = featureCom25.GetTurned();
+if (!turnedCom.IsNull)
+{
+    var spanCount = turnedCom.SpanCount();
+    for (var i = 0; i < spanCount; i++)
+    {
+        using var spanCom = turnedCom.GetSpan(i);
+        Console.WriteLine($"{(spanCom.IsInner() ? "bore" : "outside")} Z {spanCom.StartZ()}..{spanCom.EndZ()}" +
+                          $" R {spanCom.StartRadius()}..{spanCom.EndRadius()}");
+    }
+}
+```
+
+---
+
+## 7. Annotations: ICamApi25DPmiBinding
+
+An annotation of a feature (`ICamApi25DFeature.GetPmi(i)`) or of the part (`ICamApi25DPart.GetPmi(i)`) and how it is bound to it.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `GetPmi()` | `ComWrapper<ICamApiPmi>` | The annotation as it was when the drawing was exported; never null. The interface of its `Kind` and `ICamApiPmiCallout`, `ICamApiPmiThreadDesignation` are on the same object when the drawing gives them — see [pmi.md](pmi.md#3-icamapipmi--what-an-annotation-is) |
+| `Role()` | `TCamApi25DPmiRole` | What the annotation gives to the feature |
+| `Parameter()` | `TCamApi25DPmiParameter` | What the annotation defines |
+| `ParameterIndex()` | `int` | For `ca25ppDiameter` — the level whose loop is the circle of that diameter; for `ca25ppDepth`, `ca25ppHeight` — the level (`GetLevel`); for `ca25ppDimensionSurface` — the dimension in the `Pmi` of the feature; -1 otherwise or not known |
+| `TitleBlockField()` | `string` | For `ca25ppTitleBlock` — the name of the field of the title block (material, mass…); empty otherwise |
+| `Note()` | `string` | Mismatch with the geometry or with the count, for the log; empty — none |
+| `Confidence()` | `double` | Confidence of the binding, 0..1 |
+| `BindMethod()` | `TCamApi25DBindMethod` | How the annotation was bound |
+| `SourceObjectId()` | `long` | Drawing object of the annotation; -1 — none (a hole table row without a tag) |
+
+```csharp
+using CAMAPI.DotnetHelper.PmiParsed;
+
+var pmiCount = featureCom25.PmiCount();
+for (var i = 0; i < pmiCount; i++)
+{
+    using var bindingCom = featureCom25.GetPmi(i);
+    using var pmiCom = bindingCom.GetPmi();
+    Console.WriteLine($"{bindingCom.Role()} / {bindingCom.Parameter()} [{bindingCom.ParameterIndex()}]" +
+                      $" ({bindingCom.Confidence():0.##}): {pmiCom.Text()}");
+
+    using var threadCom = pmiCom.AsPmiThreadDesignation();   // a hole callout that names a thread
+    if (!threadCom.IsNull)
+        Console.WriteLine($"  thread {threadCom.Designation()}, P {threadCom.Pitch()}, class {threadCom.ToleranceClass()}");
+}
+```
+
+---
+
+## 8. ICamApi25DPart
+
+The part of a drawing: the feature of type `caft25DPart` cast with `As25DPart()`. LCS: X, Y — the main view from the lower left corner of its extents, Z up from the back face; the stock is `0..Thickness` along Z. A feature belongs to the part with the same `DrawingNode`.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `DrawingNode()` | `string` | Full name of the drawing node in the geometry tree; the same at the features of the drawing |
+| `PlaneId()` | `long` | Drawing plane in SCAD |
+| `IsAnalyzed()` | `bool` | The drawing was analyzed |
+| `Thickness()` | `double` | Stock thickness along Z; 0 — not defined |
+| `Size()` | `TST3DPoint` | Part extents: X, Y — of the main view, Z — the same as `Thickness` |
+| `PmiCount()` | `int` | General annotations of the part: general roughness, technical requirements (`BindMethod` `ca25bmGeneral`) |
+| `GetPmi(index)` | `ComWrapper<ICamApi25DPmiBinding>` | Annotation `index` |
+| `TextUnits()` | `TCamApiPmiWrittenUnits` | Units of the drawing text: what a number written without a unit is in — the units of the file the drawing was imported from. `pwuNone` — not known (a drawing made in SCAD: project units) or neither mm nor inches. Values in project units: `ICamApiPmiValue.NominalInProjectUnits` |
+
+---
+
+## 9. Enum reference
+
+The numeric values are fixed; new values are only appended at the end. Treat a value you do not know as the fallback named for each enum.
+
+### Feature types (`TCamApiFeatureType`, `CAMAPI.FeatureFinder`)
+
+| Value | Name | Cast |
+|---|---|---|
+| 19 | `caft25DOutline` | `ICamApi25DFeature` — part outline |
+| 20 | `caft25DHole` | `ICamApi25DFeature` — hole |
+| 21 | `caft25DPocket` | `ICamApi25DFeature` — pocket |
+| 22 | `caft25DWindow` | `ICamApi25DFeature` — through window |
+| 23 | `caft25DSlot` | `ICamApi25DFeature` — slot |
+| 24 | `caft25DBoss` | `ICamApi25DFeature` — boss |
+| 25 | `caft25DTurned` | `ICamApi25DFeature` — turned surface; `GetTurned()` |
+| 26 | `caft25DPart` | `ICamApi25DPart` — the part: thickness, size and general annotations |
+
+### TCamApi25DShape
+
+Shape of the section. Fallback: `ca25shUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25shUnknown` | The source does not tell the shape |
+| 1 | `ca25shProfile` | Arbitrary contour |
+| 2 | `ca25shCircle` | Circle: the diameter is `CircleDiameter` of the loops of the levels |
+| 3 | `ca25shRectangle` | Rectangle: `GetRectangle()` |
+| 4 | `ca25shRoundedRectangle` | Rectangle with rounded corners: `GetRectangle()` |
+| 5 | `ca25shSlot` | Slot with rounded ends: `GetSlot()` |
+
+### TCamApi25DLevelReference
+
+What the height of a level is measured from. Fallback: `ca25lrUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25lrUnknown` | The source does not tell the reference: only `Height` |
+| 1 | `ca25lrValue` | Fixed height along the LCS Z axis: `Height = Offset` |
+| 2 | `ca25lrStockTop` | Top of the stock: `Height` = the stock top taken along the Z axis of this feature's LCS + `Offset` |
+| 3 | `ca25lrStockBottom` | Bottom of the stock: `Height` = the stock bottom taken along the Z axis of this feature's LCS + `Offset` |
+| 4 | `ca25lrFeature` | A level of another feature (`ReferenceFeatureId`, `ReferenceLevel`): `Height` = the point of that level (in its own LCS it is at its `Height`) taken along the Z axis of this feature's LCS + `Offset`. The two LCS differ: the heights are not added |
+
+### TCamApi25DEdgeTreatment
+
+Treatment of a wall edge. Fallback: `ca25etNone`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25etNone` | Sharp edge |
+| 1 | `ca25etChamfer` | Chamfer: the size is its leg |
+| 2 | `ca25etFillet` | Fillet: the size is its radius |
+
+### TCamApi25DPmiRole
+
+What an annotation gives to the feature. Fallback: `ca25prUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25prUnknown` | The source does not tell the role |
+| 1 | `ca25prSize` | Size of the feature |
+| 2 | `ca25prLocation` | Location of the feature |
+| 3 | `ca25prSurface` | Requirement to a surface: roughness, tolerance frame, datum |
+| 4 | `ca25prCallout` | Callout of the feature: a hole, a slot, a thread… |
+| 5 | `ca25prDepth` | Depth or height of a level |
+| 6 | `ca25prGeneral` | General for the part: general roughness, technical requirements |
+
+### TCamApi25DBindMethod
+
+How an annotation was bound to the feature. Fallback: `ca25bmUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25bmUnknown` | The source does not tell how |
+| 1 | `ca25bmLink` | By an explicit link of the annotation to the geometry in the drawing |
+| 2 | `ca25bmAnchor` | By the anchor point of the annotation |
+| 3 | `ca25bmTip` | By the arrow tip |
+| 4 | `ca25bmPoint` | By a point on the geometry |
+| 5 | `ca25bmGeneral` | General annotation of the part (`ICamApi25DPart.Pmi`): not bound to the geometry |
+
+### TCamApi25DPmiParameter
+
+What an annotation defines in the feature (`Parameter`); the level or the annotation it refers to is `ParameterIndex`. Fallback: `ca25ppUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25ppUnknown` | The source does not tell what the annotation defines |
+| 1 | `ca25ppDiameter` | Diameter of a round level: `ParameterIndex` — the level |
+| 2 | `ca25ppWidth` | Width of a slot or of a rectangle |
+| 3 | `ca25ppLength` | Length of a rectangle |
+| 4 | `ca25ppCornerRadius` | Corner radius of a rectangle |
+| 5 | `ca25ppRadius` | Radius |
+| 6 | `ca25ppSize` | A size of the feature the analysis did not name |
+| 7 | `ca25ppAngle` | Angle |
+| 8 | `ca25ppBoltCircle` | Bolt circle diameter of an array |
+| 9 | `ca25ppThread` | Thread |
+| 10 | `ca25ppDepth` | Depth of a level from the top level: `ParameterIndex` — the level |
+| 11 | `ca25ppHeight` | Height of a level above the stock bottom: `ParameterIndex` — the level |
+| 12 | `ca25ppThreadLength` | Length of the thread from the entry |
+| 13 | `ca25ppDimensionSurface` | Requirement to the surface a dimension measures: `ParameterIndex` — that dimension in the `Pmi` of the feature, -1 — it is not among them |
+| 14 | `ca25ppOtherSurfaces` | General roughness of the other surfaces of the part |
+| 15 | `ca25ppRequirement` | Item of the technical requirements of the part |
+| 16 | `ca25ppGeneralNote` | General note of the part |
+| 17 | `ca25ppText` | Other text of the part |
+| 18 | `ca25ppTitleBlock` | Field of the title block: `TitleBlockField` |
+
+---
+
+## 10. Full example
+
+A utility extension lists the parts and the features of the drawings of the active project: levels, loops, the callout summary and the assumptions.
+
+```csharp
+using CAMAPI.Application;
+using CAMAPI.DotnetHelper;
+using CAMAPI.DotnetHelper.Feature25D;
+using CAMAPI.DotnetHelper.PmiParsed;
+using CAMAPI.FeatureFinder;
+
+private static readonly TCamApiFeatureType[] DrawingFeatureTypes =
+{
+    TCamApiFeatureType.caft25DOutline, TCamApiFeatureType.caft25DHole, TCamApiFeatureType.caft25DPocket,
+    TCamApiFeatureType.caft25DWindow, TCamApiFeatureType.caft25DSlot, TCamApiFeatureType.caft25DBoss,
+    TCamApiFeatureType.caft25DTurned
+};
+
+// Call on the main thread
+public static void ListDrawingFeatures(ComWrapper<ICamApiApplication> applicationCom, TextWriter output)
+{
+    using var projectCom = applicationCom.GetActiveProject();
+    using var finderCom = projectCom.FeatureFinder();
+    if (finderCom.IsUpdating())
+    {
+        output.WriteLine("Recognition is running: ask again when it is over");
+        return;
+    }
+
+    using (var partsCom = finderCom.GetFeaturesByType(TCamApiFeatureType.caft25DPart))
+    {
+        foreach (var featureCom in partsCom.Enumerate())
+        {
+            using var partCom = featureCom.As25DPart();
+            if (partCom.IsNull)
+                continue;
+            output.WriteLine($"{partCom.DrawingNode()}: thickness {partCom.Thickness()}, text units {partCom.TextUnits()}");
+            var generalCount = partCom.PmiCount();
+            for (var i = 0; i < generalCount; i++)
+            {
+                using var bindingCom = partCom.GetPmi(i);
+                using var pmiCom = bindingCom.GetPmi();
+                output.WriteLine($"  {bindingCom.Parameter()}: {pmiCom.Text()}");
+            }
+        }
+    }
+
+    foreach (var featureType in DrawingFeatureTypes)
+    {
+        using var listCom = finderCom.GetFeaturesByType(featureType);
+        foreach (var featureCom in listCom.Enumerate())
+        {
+            using var featureCom25 = featureCom.As25DFeature();
+            if (featureCom25.IsNull)
+                continue;
+            output.WriteLine($"{featureCom.Caption()} [{featureType}] in {featureCom25.DrawingNode()}: " +
+                             $"{featureCom25.Shape()}, {featureCom25.PlaceCount()} member(s)" +
+                             (featureCom25.IsIncomplete() ? ", incomplete" : "") +
+                             (featureCom25.IsAmbiguous() ? ", ambiguous" : ""));
+
+            var levelCount = featureCom25.LevelCount();
+            for (var i = 0; i < levelCount; i++)
+            {
+                using var levelCom = featureCom25.GetLevel(i);
+                using var outerCom = levelCom.GetOuter();
+                output.WriteLine($"  level {i}: Z {levelCom.Height():0.###} ({levelCom.Reference()}, offset {levelCom.Offset():0.###})" +
+                                 (levelCom.IsKnown() ? "" : ", assumed") +
+                                 (outerCom.IsNull ? ", last"
+                                     : $", {outerCom.SegmentCount()} segment(s), {levelCom.IslandCount()} island(s)" +
+                                       (outerCom.CircleDiameter() > 0 ? $", D {outerCom.CircleDiameter():0.###}" : "")));
+            }
+
+            using var calloutCom = featureCom25.GetCallout();
+            if (!calloutCom.IsNull)
+            {
+                using var threadCom = calloutCom.AsPmiThreadDesignation();
+                output.WriteLine($"  callout {calloutCom.CalloutKind()}" + (calloutCom.IsThrough() ? ", through" : "") +
+                                 (threadCom.IsNull ? "" : $", thread {threadCom.Designation()}"));
+            }
+
+            var assumptionCount = featureCom25.AssumptionCount();
+            for (var i = 0; i < assumptionCount; i++)
+                output.WriteLine($"  assumption: {featureCom25.Assumption(i)}");
+        }
+    }
+}
+```
+
+Call it inside `IExtensionUtility.Run` and turn any exception into `rsError` ([error-handling.md](../general/error-handling.md)).
+
+---
+
+## 11. Pitfalls
+
+- **Not over IPC.** An IPC client cannot read these features: there is no CAMIPC mirror.
+- **Refused while recognition runs.** `GetFeaturesByType` fails with `rsError` while `IsUpdating()` is `true`; its helper throws. Check `IsUpdating()` first or ask again later.
+- **Main thread.** Call `GetFeaturesByType` and read the features on the main thread; from another thread the list is read without synchronization.
+- **Read in one pass.** A new export of the drawing changes the data of a live `ICamApi25DFeature` / `ICamApi25DPart` and `UpdateStamp`. Read a feature in one pass and read it again when `UpdateStamp()` changes; the levels, loops, shapes and annotations you already took do not change.
+- **Stock levels follow the drawing's stock.** `Height` of a stock level is resolved by `ICamApi25DPart.Thickness`; for your own stock recompute it with `Reference` and `Offset` along this feature's Z.
+- **Segment parameters refer to the curve as given.** Change a copy from `GetCurve()` (for example `Inverse()`) only after you have mapped the segments; each `GetCurve()` call gives a new copy.
+- **Texts for the log.** `Assumption`, `Note` and `Title` are English explanations of the analysis: do not show them as UI text and do not parse them.
+- **Annotations are copies.** `ICamApi25DPmiBinding.GetPmi()` is the annotation as it was when the drawing was exported, not the live drawing annotation.

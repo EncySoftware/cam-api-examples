@@ -9,14 +9,14 @@
 ```csharp
 public struct TResultStatus
 {
-    public TResultStatusCode Code;        // rsOk (0) or rsError (1)
+    public TResultStatusCode Code;        // rsSuccess (0) or rsError (1)
     public string Description;            // human-readable error message; empty on success
 }
 
 public enum TResultStatusCode
 {
-    rsOk    = 0,
-    rsError = 1
+    rsSuccess = 0,
+    rsError   = 1
 }
 ```
 
@@ -35,7 +35,7 @@ The standard pattern for a `Run` method:
 ```csharp
 public void Run(IExtensionUtilityContext context, out TResultStatus resultStatus)
 {
-    resultStatus = default; // Code = rsOk, Description = ""
+    resultStatus = default; // Code = rsSuccess, Description = ""
     try
     {
         RunInternal(context);

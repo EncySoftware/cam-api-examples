@@ -47,7 +47,8 @@ ICadApiModel.AddSketch ──► ICadApiSketch ──draw──► Face(i) ─�
 using CADAPI.DotnetHelper;   // CAD helpers: AddSketch, AddExtrude, Save, …
 using CADAPI.Feature;        // TCadApiBooleanOperation, feature interfaces
 using CADAPI.Model;          // ICadApiModel, ICadApiSketch, sketch faces
-using CAMAPI.DotnetHelper;   // ComWrapper
+using CAMAPI.Application;    // ICamApiApplication
+using CAMAPI.DotnetHelper;   // ComWrapper, GetActiveProject, CAMAPIGeomModel, AddCadGroup
 
 using var appCom = new ComWrapper<ICamApiApplication>(context.CamApplication);
 using var projectCom = appCom.GetActiveProject();
@@ -62,8 +63,8 @@ names `ICadApiBody` or `ICadApiFace`.
 
 | Call | Returns |
 |---|---|
-| `geomCom.AddCadGroup(name, lcs?)` | New CAD-typed tree node; `lcs` defaults to identity |
-| `nodeCom.AsCadModel()` | `ICadApiModel` of an existing CAD node; `.IsNull` for non-CAD nodes (mesh, plain folder) |
+| `geomCom.AddCadGroup(name, lcs?)` | New CAD-typed tree node; `lcs` (`TST3DMatrix`) defaults to identity. Its axes must be unit length, mutually perpendicular and right-handed within 2e-4, otherwise it throws and no group is created |
+| `nodeCom.AsCadModel()` | `ICadApiModel` of an existing CAD node; `.IsNull` for non-CAD nodes (mesh, body, plain folder) |
 
 > **Raw call:** `node.AsCadModel(out var status)`.
 
@@ -71,7 +72,7 @@ names `ICadApiBody` or `ICadApiFace`.
 
 | Helper | Description |
 |---|---|
-| `AddSketch(normalAxis, offset)` | New sketch on an orthogonal plane. `normalAxis`: `1` = YZ, `2` = XZ, `3` = XY. `offset` shifts the plane along that axis |
+| `AddSketch(normalAxis, offset)` | New sketch on an orthogonal plane. `normalAxis`: `1` = YZ, `2` = XZ, `3` = XY; any other value throws. `offset` shifts the plane along that axis |
 | `AddSketchOnFace(faceCom)` | New sketch on a planar body face, see §11 |
 | `Save()` | Rebuild and publish into the geometry tree |
 | `SketchCount()` / `Sketch(i)` / `Sketches()` | Existing sketches |
@@ -85,7 +86,8 @@ names `ICadApiBody` or `ICadApiFace`.
 | `Face(faceId)` | `ICadApiFace` handle by a body face id, see §11 |
 | `GetCamFaceFullNames(faceId)` | CAM face FullNames of a CAD face after `Save`, see §11 |
 
-All helpers throw on `rsError`.
+All helpers throw on `rsError`; an index out of range throws too. `Sketches()`, `Bodies()` and
+`Features()` yield a new wrapper per item — dispose each one.
 
 ## 3. ICadApiSketch — 2D drawing
 
@@ -102,10 +104,10 @@ A positive depth goes along x × y of the sketch, so on XZ it points to −Y.
 | Helper | Draws |
 |---|---|
 | `AddLine(x1, y1, x2, y2, id?)` | Line → `ICadApiLine` |
-| `AddArc(x1, y1, x2, y2, cx, cy, r, clockwise?, id?)` | Arc start → end around centre; CCW by default → `ICadApiArc` |
-| `AddArcFromCenter(cx, cy, r, startAngle, endAngle, clockwise?, id?)` | Arc by angles → `ICadApiArc` |
-| `AddCircle(cx, cy, r, id?)` | Circle → `ICadApiArc` (`IsCircle = true`) |
-| `AddPoint(x, y, id?)` | Construction point → `ICadApiPoint` |
+| `AddArc(x1, y1, x2, y2, cx, cy, r, clockwise?, id?)` | Arc start → end around centre; CCW by default, `r` is taken as an absolute value → `ICadApiArc` |
+| `AddArcFromCenter(cx, cy, r, startAngle, endAngle, clockwise?, id?)` | Arc by angles; CCW by default → `ICadApiArc` |
+| `AddCircle(cx, cy, r, id?)` | Circle → `ICadApiArc` (`IsCircle()` = `true`) |
+| `AddPoint(x, y, id?)` | Single point → `ICadApiPoint`; points are not counted in `SegmentCount()` |
 | `AddRectangle(x, y, width, height)` | Axis-aligned, bottom-left corner at (x, y) |
 | `AddRectangleFromCenter(cx, cy, width, height)` | Axis-aligned, centred |
 | `AddRoundedRectangle(x, y, width, height, r)` | Axis-aligned, bottom-left corner at (x, y), all corners rounded with `r`. `0 < r ≤ min(width, height) / 2`; at exactly half it becomes a slot |
@@ -116,7 +118,15 @@ A positive depth goes along x × y of the sketch, so on XZ it points to −Y.
 | `DxfLayerNames(fileName)` | Layer names of a .dxf in file order → `string[]`; the sketch is not changed. Other files throw |
 | `Feature()` | The sketch's own `ICadApiFeature`: `Id()` tells sketches apart, `SetCaption(name)` names it (§10) |
 
-`id` is an optional caller tag returned in `Id`.
+`id` is an optional caller tag returned in `Id()`. `AddLine`, `AddArc`, `AddArcFromCenter`,
+`AddCircle` and `AddPoint` return a wrapper: dispose it, also when the result is not needed. Read it
+with `Id()` and:
+
+| Entity | Helpers |
+|---|---|
+| `ICadApiLine` | `X1()`, `Y1()`, `X2()`, `Y2()` |
+| `ICadApiArc` | `CX()`, `CY()`, `R()`, `StartAngle()`, `EndAngle()` (degrees), `IsCircle()` |
+| `ICadApiPoint` | `Id()` only |
 
 ```csharp
 using var sketchCom = cadCom.AddSketch(3, 0);           // XY plane, z = 0
@@ -144,8 +154,10 @@ cadCom.Save();
   does not have throws instead of giving an empty sketch.
 - Entities without a layer belong to the layer `""` and load only without a filter.
 - Each `Load` replaces the sketch contents. Pass every layer of one profile in one call, or a
-  contour split across layers does not close.
-- `.gsf` has no layers; `layers` is ignored for it.
+  contour split across layers does not close. For separate profiles, use one sketch per `Load`.
+- Layer filters work only for `.dxf`: a non-empty `layers` with a `.gsf` file throws. Load a `.gsf`
+  without `layers`.
+- A null or blank `fileName` throws `ArgumentException` in the helper.
 
 **Examples:** [MountingPlateSketchExample](../../Geometry/CadSketchDrawingNet/project/main/MountingPlateSketchExample.cs),
 [FlangeGasketSketchExample](../../Geometry/CadSketchDrawingNet/project/main/FlangeGasketSketchExample.cs)
@@ -158,10 +170,18 @@ cadCom.Save();
 | `ICadApiSketchContour` | One closed loop | `sketchCom.Contour(i)`, `ContourCount()`, `Contours()` |
 | `ICadApiSegment` | Line / arc / circle | `Segment(i)`, `SegmentCount()`, `EnumerateSegments()` on sketch, face, contour |
 
-- Face: `Area()` (signed), `BaseZ()` (z inside the sketch LCS, 0 for a flat face).
-- Segment → concrete type: `segCom.AsLine()` (`X1`, `Y1`, `X2`, `Y2`), `segCom.AsArc()` (`CX`, `CY`, `R`,
-  `StartAngle`, `EndAngle`, `IsCircle`). Null wrapper if the cast does not apply.
-- `EnumerateSegments()` disposes each item after the loop step — do not keep it.
+- Face: `Area()` (signed, sketch coordinates), `BaseZ()` (z inside the sketch LCS: 0 for a flat face,
+  also on a sketch with an `offset` — the plane offset is kept in the sketch LCS, not here).
+- `SegmentCount()`: on a sketch — lines, arcs and circles, without points; on a face — across all
+  its loops; on a contour — that loop.
+- Segment: `segCom.Id()`; concrete type through `segCom.AsLine()` (`X1()`, `Y1()`, `X2()`, `Y2()`) or
+  `segCom.AsArc()` (`CX()`, `CY()`, `R()`, `StartAngle()`, `EndAngle()`, `IsCircle()`). Null wrapper
+  (`.IsNull`) if the cast does not apply.
+- `EnumerateSegments()` disposes each item after the loop step — do not keep it. `Faces()` and
+  `Contours()` do not: dispose each item yourself.
+- **Every closed contour is a face of its own.** An inner contour is not a hole in the outer face:
+  a 40 x 20 outline with a 16 x 8 rectangle inside gives two faces, of area 800 and 128 (see the
+  hole note in §3).
 - **Face order is not drawing order.** With several shapes in a sketch, `Face(0)` is not
   necessarily the first one drawn. Take the base face by the largest `Area()`:
 
@@ -178,13 +198,15 @@ positive along the normal, negative opposite.
 
 | Helper (get / set) | Description |
 |---|---|
-| `Depth()` / `SetDepth(v)` | Signed height |
+| `Depth()` / `SetDepth(v)` | Signed height from the sketch plane along its normal |
 | `Operation()` / `SetOperation(op)` | Boolean operation, see §6. Default `bo_New` |
-| `BodyId()` / `SetBodyId(id)` | Target body of the boolean operation |
-| `UseThickness()` / `SetUseThickness(b)` | Thin-wall (shell) extrusion instead of a solid |
-| `Thickness()` / `SetThickness(v)` | Wall thickness |
-| `ThicknessDirection()` / `SetThicknessDirection(b)` | Side of the wall offset |
-| `AsFeature()` | Its `ICadApiFeature`: caption, faces, `IsValid`, see §10 |
+| `BodyId()` / `SetBodyId(id)` | Target body of the boolean operation — a `bodyCom.Id()` value, see §6 |
+| `UseThickness()` / `SetUseThickness(b)` | Thin-wall (shell) extrusion of `Thickness` instead of a solid. Default `false` |
+| `Thickness()` / `SetThickness(v)` | Wall thickness in model length units, used when `UseThickness` is on. Default 0; turning `UseThickness` off resets it to 0 |
+| `ThicknessDirection()` / `SetThicknessDirection(b)` | Side of the wall offset from the sketch face, used when `UseThickness` is on |
+| `AsFeature()` | Its `ICadApiFeature`: id, caption, faces, `IsValid`, see §10 |
+
+Each setter needs a `Save()` before the body changes.
 
 ```csharp
 using var faceCom = sketchCom.Face(0);
@@ -198,11 +220,13 @@ cadCom.Save();
 
 | Value | Effect |
 |---|---|
-| `bo_New` | New separate body (default) |
-| `bo_Add` | Union with the target body |
-| `bo_Sub` | Cut: subtract the swept volume from the target body (pocket, hole, slot) |
-| `bo_Int` | Keep only the common volume |
-| `bo_Auto` | Engine picks the operation |
+| `bo_New` (0) | New separate body (default) |
+| `bo_Add` (1) | Union: add the swept volume to the target body, merging into one solid |
+| `bo_Sub` (2) | Cut: subtract the swept volume from the target body (pocket, hole, slot, bore) |
+| `bo_Int` (3) | Intersect: keep only the volume common with the target body |
+| `bo_Auto` (4) | Engine picks the operation |
+
+The operation is applied on `Save()`.
 
 **Set the target body explicitly.** Without `SetBodyId` the feature works on the body of the face its
 sketch lies on; for a sketch on a base plane, on the body made by the last `bo_New` feature before
@@ -228,7 +252,7 @@ using (var bodyCom = cadCom.Body(0))
 
 // through hole: sketch on the top face plane (z = 20), cut down through the plate
 using var holeSketchCom = cadCom.AddSketch(3, 20);
-holeSketchCom.AddCircle(50, 20, 4);
+holeSketchCom.AddCircle(50, 20, 4).Dispose();           // the returned ICadApiArc is not needed
 using var holeFaceCom = holeSketchCom.Face(0);
 using var holeExtCom = cadCom.AddExtrude(holeFaceCom, -20);
 holeExtCom.SetOperation(TCadApiBooleanOperation.bo_Sub);
@@ -248,14 +272,14 @@ cadCom.Save();                                          // still one body, now 7
 ## 7. ICadApiRevolveFeature
 
 `cadCom.AddRevolve(faceCom, axisX, axisY, axisZ, dirX, dirY, dirZ, angle)` — rotates the face around
-the axis through point (axisX, axisY, axisZ) with direction (dirX, dirY, dirZ), model coordinates.
-Direction must be non-zero.
+the axis through point (axisX, axisY, axisZ) with direction (dirX, dirY, dirZ), model coordinates,
+by `angle` degrees. Direction must be non-zero.
 
 | Helper | Description |
 |---|---|
-| `GetAxisPoint()` / `SetAxisPoint(x, y, z)` | Point on the axis |
-| `GetAxisDirection()` / `SetAxisDirection(x, y, z)` | Axis direction, need not be normalised |
-| `GetAngle()` / `SetAngle(deg)` | Revolve angle, 360 = full |
+| `GetAxisPoint()` / `SetAxisPoint(x, y, z)` | Point on the axis, model coordinates; getter → `(X, Y, Z)` tuple |
+| `GetAxisDirection()` / `SetAxisDirection(x, y, z)` | Axis direction, need not be normalised; getter → `(X, Y, Z)` tuple. A zero vector throws |
+| `GetAngle()` / `SetAngle(deg)` | Revolve angle in degrees, 360 = full |
 | `Operation()` / `SetOperation(op)`, `BodyId()` / `SetBodyId(id)` | Same as extrude, §6 |
 | `AsFeature()` | Its `ICadApiFeature`, see §10 |
 
@@ -281,7 +305,10 @@ Work on topology ids of an existing body — take them from `ICadApiBody` after 
 | `cadCom.AddChamfer(edgeIds, size)` | `bodyCom.EdgeId(i)` | `ICadApiChamferFeature` | `Size()` / `SetSize(v)` |
 | `cadCom.AddDraft(faceIds, angle)` | `bodyCom.FaceId(i)` | `ICadApiDraftFeature` | `Angle()` / `SetAngle(deg)` |
 
-`edgeIds` / `faceIds` are `IEnumerable<string>`. Each of the three features has `AsFeature()` (§10).
+`edgeIds` / `faceIds` are `IEnumerable<string>` (an array works); null throws `ArgumentNullException`.
+Each of the three features also has `Id()`, `Caption()`, `TypeId()` and `AsFeature()` (§10). Sizes
+are in model length units, angles in degrees. The geometry changes on the next `Save()` — also after
+`SetRadius` / `SetSize` / `SetAngle`.
 
 ```csharp
 List<string> edgeIds;
@@ -296,11 +323,11 @@ cadCom.Save();
 | Helper | Description |
 |---|---|
 | `Id()` | Stable handle, e.g. `#Body(Imp1:0)`. Use it as `BodyId` target; survives renaming |
-| `Caption()` | Name in the feature tree |
+| `Caption()` | Name in the feature tree, e.g. `#Part_1` |
 | `IsSolid()` | `true` = closed solid, `false` = open shell |
-| `GetBoxMin()` / `GetBoxMax()` | Axis-aligned bounding box, model coordinates, `(X, Y, Z)` tuple |
-| `EdgeCount()` / `EdgeId(i)` | Edge ids for fillet / chamfer |
-| `FaceCount()` / `FaceId(i)` | Face ids for draft and for `cadCom.Face(faceId)` (§11) |
+| `GetBoxMin()` / `GetBoxMax()` | Axis-aligned bounding box, model coordinates, `(X, Y, Z)` tuple. Throws when the body has no geometry |
+| `EdgeCount()` / `EdgeId(i)` | Stable edge ids for fillet / chamfer |
+| `FaceCount()` / `FaceId(i)` | Stable face ids for draft and for `cadCom.Face(faceId)` (§11) |
 
 **The bounding box is not exact.** Once the body has round faces — a cut hole is enough — the box
 can stick out of the part by up to about 0.1 mm per side, also along the hole axis. A
@@ -314,15 +341,18 @@ or `AsFeature()` on a typed feature.
 
 | Helper | Description |
 |---|---|
-| `Id()` | Stable handle in the tree, e.g. `E1`, `S1` |
-| `Caption()` / `SetCaption(name)` | Name in the feature tree. Renaming keeps `Id`; `Save()` stores it in the project. An empty string clears it, and `Caption()` then returns the name made from `Id` (e.g. `#E1`), not the original one |
-| `TypeId()` | e.g. `#GeCAD.Extrude`, `#GeCAD.Sketch` |
+| `Id()` | Stable handle in the tree, e.g. `E1`, `S1`, `R1`, `Imp1` |
+| `Caption()` / `SetCaption(name)` | Name in the feature tree (e.g. `#Extrude 1`). Renaming keeps `Id`; `Save()` stores it in the project. An empty string clears it, and `Caption()` then returns the name made from `Id` (e.g. `#E1`), not the original one |
+| `TypeId()` | Type to check before a cast, e.g. `#GeCAD.Extrude`, `#GeCAD.Sketch`, `#GeCAD.Revolve`, `#GeCAD.Fillet`, `#GeCAD.Draft` |
 | `FaceCount()` / `Face(i)` | Topology faces this feature made → `ICadApiFace` (§11) |
 | `IsValid()` | Whether the engine built the feature on the last rebuild. Extrude and revolve rebuild when a property changes; fillet, chamfer and draft only on `Save()`, so read it after `Save()` |
-| `AsExtrude()`, `AsRevolve()`, `AsFillet()`, `AsChamfer()`, `AsDraft()` | Cast to the typed feature; null wrapper when the type differs |
+| `AsExtrude()`, `AsRevolve()`, `AsFillet()`, `AsChamfer()`, `AsDraft()` | Cast to the typed feature; null wrapper (`.IsNull`) when the type differs |
 
 Typed features (`ICadApiExtrudeFeature`, …) are separate interfaces, not derived from
-`ICadApiFeature`: reach captions, faces and `IsValid` through `AsFeature()`.
+`ICadApiFeature`. They repeat its read-only `Id`, `Caption` and `TypeId` first, with the same values
+as through `AsFeature()`: fillet, chamfer and draft have `Id()`, `Caption()`, `TypeId()` helpers;
+on extrude and revolve read them through `AsFeature()` (or raw, `extCom.Invoke(e => e.Caption)`).
+`SetCaption`, faces and `IsValid` exist only on `ICadApiFeature` — use `AsFeature()`.
 
 ```csharp
 using (var featCom = baseExtCom.AsFeature())             // base extrude from §6
@@ -383,4 +413,7 @@ sketch axes listed in §3.
   removes nothing is not applied, and `Save()` throws naming it.
 - **Bounding box is not exact.** With round faces it is up to about 0.1 mm per side larger than
   the part — compare with a tolerance, §9.
-- Dispose every wrapper (`using`) — see [COM lifetime](../general/com-lifetime.md).
+- **`Load` with layers on a `.gsf` throws.** Layer filters are for `.dxf` only — §3.
+- Dispose every wrapper (`using`) — also the entity returned by `AddLine` / `AddArc` /
+  `AddArcFromCenter` / `AddCircle` / `AddPoint` and each item of `Faces()`, `Contours()`,
+  `Sketches()`, `Bodies()`, `Features()`. See [COM lifetime](../general/com-lifetime.md).

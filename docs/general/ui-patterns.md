@@ -10,7 +10,7 @@ ENCY plugins run inside a Delphi host that uses VCL for its own UI and COM for t
 
 ## Pattern 1: Inspector Dialog (Recommended for Parameter Input)
 
-The inspector dialog uses `CamApiInspectorWindow` and `SimplePropIterator` from the `CAMAPI.UIDialogs` package. It renders a native ENCY-style property grid that integrates visually with the host application. No WPF or XAML is required.
+The inspector dialog uses `CamApiInspectorWindow` and `SimplePropIterator` from the `CAMAPI.UIDialogs.DotnetHelper` namespace. It renders a native ENCY-style property grid that integrates visually with the host application. No WPF or XAML is required.
 
 Reference example: `UI/ExtensionUtilityDialogWindowNet/project/main/ExtensionUtilityDialogWindow.cs`
 
@@ -92,7 +92,7 @@ public void Run(IExtensionUtilityContext context, out TResultStatus resultStatus
                 break;
 
             case TUIButtonType.btCancel:
-                // User cancelled — not an error; just return rsOk with no action
+                // User cancelled — not an error; just return rsSuccess with no action
                 break;
         }
     }
@@ -117,12 +117,17 @@ private class MyDialogValues
 | Method | Purpose |
 |---|---|
 | `AddStringProp(label, getter, setter)` | Text input field |
+| `AddIntegerProp(label, getter, setter)` | Integer field |
+| `AddDoubleProp(label, getter, setter)` | Number field |
+| `AddBooleanProp(label, getter, setter)` | Switch |
 | `AddEnumIndexedProp(label, getter, setter, fillList)` | Drop-down by integer index (0-based) |
 | `AddEnumIdProp(label, getter, setter, fillList)` | Drop-down by string ID |
 | `AddComplexProp(label)` | Returns a sub-iterator for grouped/nested properties |
+| `WithHint(hint)`, `WithUnits(units)`, `WithIcon(pngFile)`, `WithReadOnly(isReadOnly)` | Set up the property the `Add` call returned; they chain |
+| `AddButton(caption, pngFile, hint, onClick, state)` | Action button in the row of that property; `SetButtonState` switches it later |
 
-For `AddEnumIndexedProp`, `fillList` receives a list object and you call `list.Add(displayName, hint)`.
-For `AddEnumIdProp`, `fillList` receives `list.Add(id, displayName, hint)`.
+For `AddEnumIndexedProp`, `fillList` receives a list object and you call `list.Add(caption, icon)`.
+For `AddEnumIdProp`, `fillList` receives `list.Add(id, caption, icon)`.
 
 The `getter` and `setter` lambdas are called live as the user edits the dialog — you can read the current selection at any time from the values object after `Show()` returns.
 
@@ -252,8 +257,8 @@ public class MyExtension : IExtension, IExtensionUtility, IExtensionLazyUnloadab
 
             // Obtain a COM object to pass into the window.
             // Note: DO NOT wrap in 'using' here — transfer ownership to the window
-            var viewPortCom = applicationCom.InvokeAndWrap(app =>
-                app.MainForm).InvokeAndWrap(f => f.MainViewPort);
+            using var mainFormCom = applicationCom.InvokeAndWrap(app => app.MainForm);
+            var viewPortCom = mainFormCom.InvokeAndWrap(f => f.MainViewPort);
 
             // Show the window on a background STA thread.
             // The window's constructor receives the COM wrapper and owns its lifetime.
@@ -376,21 +381,24 @@ For message boxes with button choices and for file/folder selection dialogs, obt
 using var helper = UIDialogs.CreateHelper();
 
 // Message box with OK / Cancel
-var result = helper.ShowMessageBox(
-    "Confirm",
+var result = helper.Invoke(h => h.MessageBox(
     "This will overwrite existing toolpaths. Continue?",
-    MessageBoxHelper.BuildButtons(TUIButtonType.btOk, TUIButtonType.btCancel));
+    TMessageDialogType.mdtConfirmation,
+    MessageBoxHelper.BuildButtons(TUIButtonType.btOk, TUIButtonType.btCancel),
+    TUIButtonType.btOk,
+    "Confirm"));
 
 if (result == TUIButtonType.btCancel)
     return;
 
 // Open file dialog
-var filePath = helper.ShowOpenFileDialog(
+var filePath = helper.Invoke(h => h.SelectFileDialog(
     "Select postprocessor",
-    "ENCY postprocessor (*.sppx)|*.sppx|All files (*.*)|*.*");
+    "ENCY postprocessor (*.sppx)|*.sppx|All files (*.*)|*.*",
+    ""));
 
 if (string.IsNullOrEmpty(filePath))
     return;
 ```
 
-`UIDialogs.CreateHelper()` returns an `IDisposable`; always use `using`.
+`UIDialogs.CreateHelper()` returns a `ComWrapper<ICAMAPI_UIDialogsHelper>`, which is `IDisposable`; always use `using`.
