@@ -2,7 +2,7 @@
 
 This example demonstrates an operation popup extension that takes a tool from the component libraries (kits) and installs it as the tool of the operation through the tool assemblies API of CAMAPI: it finds mills of a diameter in the kit of the machine and in the enabled libraries, reads their numeric parameters and overhang, builds an assembly for the first mill and makes it the tool of the operation.
 
-The example needs an ENCY build with the tool assemblies API and uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23-dev.11, the first version with `GetParameters`, `GetParameter` and `GetOverhang` of `ICamApiToolComponent`.
+The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23, the first version with `GetParameters`, `GetParameter` and `GetOverhang` of `ICamApiToolComponent`, and needs the ENCY release of that SDK or newer.
 
 # How it works
 

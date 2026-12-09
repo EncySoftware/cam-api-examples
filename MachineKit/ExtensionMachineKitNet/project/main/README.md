@@ -2,7 +2,7 @@
 
 This example demonstrates a utility extension that works with a MachineKit file (`.mKit`) through the MachineKit file API of CAMAPI: it creates the file, adds a connection and components to it, changes their parameters, saves the file and reads it back. The file opens in the tool library of ENCY.
 
-The example needs an ENCY build with the MachineKit file API and uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23-dev.8.
+The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23 and needs the ENCY release of that SDK or newer, the first with the MachineKit file API.
 
 # How it works
 

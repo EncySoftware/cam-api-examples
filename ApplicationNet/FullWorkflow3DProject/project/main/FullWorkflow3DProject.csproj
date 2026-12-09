@@ -7,6 +7,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="EncySoftware.CAMIPC.Sdk.Net" Version="3.0.18" />
+        <PackageReference Include="EncySoftware.CAMIPC.Sdk.Net" Version="3.0.24" />
     </ItemGroup>
 </Project>

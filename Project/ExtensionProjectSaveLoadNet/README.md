@@ -21,7 +21,7 @@ and edits the current store directly; it does not look up a serializer through t
 `ExtensionManager`. Save As keeps the current state and updates its `ProjectDocumentId`.
 Deserialization finds the manifest by `Purpose`, then opens both payload files by name.
 
-SDK package: `EncySoftware.CAMAPI.SDK.Net` version `3.0.15-c-1328.1`.
+SDK package: `EncySoftware.CAMAPI.SDK.Net` version `3.0.23`.
 
 1. Install the extension and restart the application.
 2. Open or create a project and run **Edit project order card**.

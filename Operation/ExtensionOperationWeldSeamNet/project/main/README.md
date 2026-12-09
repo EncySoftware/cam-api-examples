@@ -2,7 +2,7 @@
 
 This example demonstrates an extension operation with weld seams in its job assignment: the operation gets the **Weld seam** button of the Welding 5D/6D job assignment, the button adds a seam on every chain of the selected edges, and the solver builds the toolpath from the seams.
 
-The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23-dev.19, the first version whose ENCY supports the weld seam in an extension operation: in older ENCY builds the button adds nothing.
+The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23, the first version whose ENCY supports the weld seam in an extension operation: in older ENCY builds the button adds nothing.
 
 # How it works
 

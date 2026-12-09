@@ -2,7 +2,7 @@
 
 This example demonstrates a utility extension that greets the user by the name of the ENCY account and shows the license ENCY runs under: its edition, whether it is a trial one, its expiration date and the days left. It reads the real account and license of the running ENCY.
 
-The example needs ENCY 3.4.1-dev.8 or newer and uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23-dev.9.
+The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.23 and needs the ENCY release of that SDK or newer.
 
 # How it works
 
