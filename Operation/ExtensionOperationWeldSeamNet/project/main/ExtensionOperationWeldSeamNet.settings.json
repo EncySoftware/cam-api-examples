@@ -1,0 +1,14 @@
+{
+    "name": "Weld seam operation by C# extension",
+    "description": "Extension operation with weld seams in its job assignment",
+    "module_path": "${extensionJsonFolder}/ExtensionOperationWeldSeamNet.dll",
+    "extensions": [
+        {
+            "OperationSolver": {
+                "name": "Weld seam operation by C# extension",
+                "caption": "Weld seam operation by C# extension",
+                "id": "Extension.Operation.WeldSeam.Net"
+            }
+        }
+    ]
+}

@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<SCCollection>
+    <SCNameSpace ID="OperationRegistrator">
+        <SCType ID="RegTWeldSeamNetOP" type="TRegisterOperationRecord" Enabled="True">
+            <TypeName DefaultValue="TWeldSeamNetOP"/>
+        </SCType>
+    </SCNameSpace>
+
+    <SCType ID="TWeldSeamNetOP" Caption="Weld seam .NET" type="TSTMillExtensionOp" Enabled = "True">
+        <GUID DefaultValue="{FE53320F-3BD3-4A5F-A6F9-B31666332629}"/>
+        <SolverID DefaultValue="Extension.Operation.WeldSeam.Net"/>
+
+        <!-- Header -->
+        <Name DefaultValue="Weld seam .NET"/>
+        <Comment DefaultValue="Weld seam .NET"/>
+        <Image DefaultValue="$(SUPPLEMENT_FOLDER)\operations\MillOperations\Images\Welding.png"/>
+        <Icon DefaultValue="$(SUPPLEMENT_FOLDER)\operations\MillOperations\Images\Welding_ico.png"/>
+        <Video DefaultValue="$(SUPPLEMENT_FOLDER)\operations\MillOperations\Video\Welding.wmv"/>
+        <OperationGroup DefaultValue="Mill"/>
+        <MultiGroup>
+            <SCType ID="Welding" OrderInGroup="300" type="TLinkToParentMultiGroup"/>
+        </MultiGroup>
+        <RestMode DefaultValue="Off"/>
+        <OperationConfiguration>
+            <Conf_Free DefaultValue="True"/>
+            <Conf_2D DefaultValue="True"/>
+            <Conf_25D DefaultValue="True"/>
+            <Conf_3D DefaultValue="True"/>
+            <Conf_3AD DefaultValue="True"/>
+            <Conf_MW DefaultValue="True"/>
+            <Conf_4D DefaultValue="True"/>
+            <Conf_5D DefaultValue="True"/>
+            <Conf_5DA DefaultValue="True"/>
+            <Conf_Weld DefaultValue="True"/>
+        </OperationConfiguration>
+
+        <CheckedGeometry Enabled="False"/>
+        <FeedSwitchLevel Enabled="True">
+            <ReferenceType DefaultValue="PercentDTool">
+                <Percent Enabled="False"/>
+            </ReferenceType>
+        </FeedSwitchLevel>
+        <LinksPlaceHolder Enabled="False"/>
+        <LeadsPlaceHolder Enabled="False"/>
+        <Stock Enabled="False"/>
+
+        <CustomizedMachiningApplications>
+            <SupportedApplications>
+                <MillTool DefaultValue="true"/>
+                <LatheCutter DefaultValue="false"/>
+                <JetCutter DefaultValue="false"/>
+                <Punch DefaultValue="false"/>
+                <Wire DefaultValue="false"/>
+                <Cutter6D DefaultValue="false"/>
+                <Welder DefaultValue="true"/>
+                <AdditiveTool DefaultValue="false"/>
+                <HeatTreatment DefaultValue="false"/>
+                <Painter DefaultValue="false"/>
+            </SupportedApplications>
+        </CustomizedMachiningApplications>
+
+        <!-- Feeds of the toolpath: rapid, engage, working, retract -->
+        <ConditionsSection>
+            <Feeds>
+                <FirstFeed Enabled="False"/>
+                <FinishFeed Enabled="False"/>
+                <PlungeFeed Enabled="False"/>
+                <ReturnFeed Enabled="False"/>
+            </Feeds>
+            <EffectiveFeedsAutoVisible DefaultValue="True"/>
+            <Spindle Visible="False"/>
+            <Coolant Visible="False"/>
+        </ConditionsSection>
+
+        <ToolSection>
+            <SupportedToolTypes>
+                <EndMill Enabled="True"/>
+                <Spherical Enabled="False"/>
+                <Torus Enabled="True"/>
+                <DblRadius Enabled="False"/>
+                <TrimDblRadius Enabled="False"/>
+                <Angle Enabled="False"/>
+                <TrimAngle Enabled="False"/>
+                <Grooving Enabled="False"/>
+                <Drill Enabled="False"/>
+                <Complex Enabled="False"/>
+                <NegativeRad Enabled="False"/>
+                <Cutter Enabled="True"/>
+                <Tap Enabled="False"/>
+                <CenterDrill Enabled="False"/>
+                <CounterSink Enabled="False"/>
+                <CounterBore Enabled="False"/>
+                <Reamer Enabled="False"/>
+                <ThreadMill Enabled="False"/>
+                <CustomMill Enabled="True"/>
+                <UndercutTool Enabled="False"/>
+                <KnifeTool Enabled="False"/>
+            </SupportedToolTypes>
+        </ToolSection>
+
+        <!-- Parameters to be edited on 'Strategy' panel -->
+        <SCType ID="WeldParams" Caption="Weld seam pass" type="ComplexType" Compact="True">
+            <SCType ID="ApproachDistance" Caption="Approach distance" type="Double" DimensionKind="Linear" DefaultValue="10"/>
+        </SCType>
+    </SCType>
+
+</SCCollection>

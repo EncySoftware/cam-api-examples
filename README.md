@@ -26,6 +26,10 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 
 - [**CustomIdlCppDotnet**](./CustomIdlCppDotnet/README.md): standalone geometry library with IDL interfaces, a C++ COM object, and a C# client; built and run by STBuild.
 
+### Project data
+
+- [**Project order card**](./Project/ExtensionProjectSaveLoadNet/README.md): save/load an extension-owned JSON document with CopyOnWrite.
+
 ### Quick-start examples
 - **Empty extension template** - [**ExtensionEmptyNet**](./ExtensionEmpty/ExtensionEmptyNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionempty.mp4)
@@ -36,12 +40,16 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 - **Utility extension template** - [**ExtensionUtilityNet**](./ExtensionUtility/ExtensionUtilityNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionutility.mp4)
 
+- **Greeting by the ENCY account name and the edition and term of the license** - [**ExtensionLicenseInfoNet**](./ExtensionUtility/ExtensionLicenseInfoNet/project/main/README.md)
+
 
 ### UI examples
 - **Custom dialog windows** - [**ExtensionUtilityDialogWindowNet**](./UI/ExtensionUtilityDialogWindowNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionutilitydialogwindow.mp4)
 
 - **ENCY inspector inside your own window** - [**ExtensionEmbeddedInspectorNet**](./UI/ExtensionEmbeddedInspectorNet/project/main/README.md)
+
+- **Tab of your own in the main window** - [**ExtensionMainTabNet**](./UI/ExtensionMainTabNet/project/main/README.md)
 
 - **Message box examples** - [**ExtensionUtilityMessageBoxNet**](./UI/ExtensionUtilityMessageBoxNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionutilitymessagebox.mp4)
@@ -145,6 +153,8 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 - **Simple operation example** - [**ExtensionOperationSimpleNet**](./Operation/ExtensionOperationSimpleNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionoperationsimple.mp4)
 
+- **Weld seams in the job assignment of an extension operation** - [**ExtensionOperationWeldSeamNet**](./Operation/ExtensionOperationWeldSeamNet/project/main/README.md)  
+
 - **Basic operations demo** - [**OperationNet**](./Technologist/Operation/OperationNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionoperations.mp4)
 
@@ -164,6 +174,12 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 
 - **Tool adding operations** - [**OperationToolAddNet**](./Technologist/Operation/OperationToolAddNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionoperationtooladd.mp4)
+
+- **Mill D10 from the component libraries installed as the tool of an operation, with its parameters and overhang** - [**LibraryToolForOperationNet**](./ToolAssemblies/LibraryToolForOperationNet/project/main/README.md)
+
+
+### MachineKit examples
+- **MachineKit file from an extension: connection, sleeve and mills created, saved and read back** - [**ExtensionMachineKitNet**](./MachineKit/ExtensionMachineKitNet/project/main/README.md)
 
 
 ### PLM examples

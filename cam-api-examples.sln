@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionOperationPopupNet"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityNet", "ExtensionUtility\ExtensionUtilityNet\project\main\ExtensionUtilityNet.csproj", "{3EAA6801-27F4-4F74-B729-477B35DCB2C1}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionLicenseInfoNet", "ExtensionUtility\ExtensionLicenseInfoNet\project\main\ExtensionLicenseInfoNet.csproj", "{4DBBC5F8-F33D-4F4D-9D60-ED061349C758}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityNcMakerNet", "GCodeGeneration\ExtensionUtilityNCMakerNet\project\main\ExtensionUtilityNcMakerNet.csproj", "{CD9D7989-807F-4FE4-BA0D-D6F2C4ACA2CD}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityGeometryImporterNet", "Geometry\ExtensionUtilityGeometryImporterNet\project\main\ExtensionUtilityGeometryImporterNet.csproj", "{574DFC2E-C3BC-412B-B2B4-739D70D6D79A}"
@@ -33,6 +35,18 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MachiningToolsCreateExample
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DIN4000ImportPluginNet", "MachiningTools\DIN4000ImportPluginNet\DIN4000ImportPluginNet.csproj", "{2A3CC8E0-0D32-4C1D-BF19-0F8B457D278D}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "MachineKit", "MachineKit", "{B9AC02D3-FA68-48E3-ACBA-97C464AA2F88}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionMachineKitNet", "MachineKit\ExtensionMachineKitNet\project\main\ExtensionMachineKitNet.csproj", "{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ToolAssemblies", "ToolAssemblies", "{EA076EE6-FE8B-4E3D-B7C9-39AED009DD53}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LibraryToolForOperationNet", "ToolAssemblies\LibraryToolForOperationNet\project\main\LibraryToolForOperationNet.csproj", "{E434B8C2-FFD8-45B1-B929-C46EE656BC50}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Operation", "Operation", "{1F62DEBA-E08B-43EA-818D-CC43908EF9CE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionOperationWeldSeamNet", "Operation\ExtensionOperationWeldSeamNet\project\main\ExtensionOperationWeldSeamNet.csproj", "{B2459C90-23D4-4712-A6CB-B6CCD874CC71}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -51,6 +65,10 @@ Global
 		{3EAA6801-27F4-4F74-B729-477B35DCB2C1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3EAA6801-27F4-4F74-B729-477B35DCB2C1}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3EAA6801-27F4-4F74-B729-477B35DCB2C1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4DBBC5F8-F33D-4F4D-9D60-ED061349C758}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4DBBC5F8-F33D-4F4D-9D60-ED061349C758}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4DBBC5F8-F33D-4F4D-9D60-ED061349C758}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4DBBC5F8-F33D-4F4D-9D60-ED061349C758}.Release|Any CPU.Build.0 = Release|Any CPU
 		{CD9D7989-807F-4FE4-BA0D-D6F2C4ACA2CD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{CD9D7989-807F-4FE4-BA0D-D6F2C4ACA2CD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{CD9D7989-807F-4FE4-BA0D-D6F2C4ACA2CD}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -99,9 +117,24 @@ Global
 		{2A3CC8E0-0D32-4C1D-BF19-0F8B457D278D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2A3CC8E0-0D32-4C1D-BF19-0F8B457D278D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2A3CC8E0-0D32-4C1D-BF19-0F8B457D278D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E434B8C2-FFD8-45B1-B929-C46EE656BC50}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E434B8C2-FFD8-45B1-B929-C46EE656BC50}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E434B8C2-FFD8-45B1-B929-C46EE656BC50}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E434B8C2-FFD8-45B1-B929-C46EE656BC50}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B2459C90-23D4-4712-A6CB-B6CCD874CC71}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B2459C90-23D4-4712-A6CB-B6CCD874CC71}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B2459C90-23D4-4712-A6CB-B6CCD874CC71}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B2459C90-23D4-4712-A6CB-B6CCD874CC71}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{4CCB9AE8-C6B7-497B-8DF6-B3F1E2465CE4} = {A35F039D-AC19-402C-A7CC-AD5BE88C51B8}
 		{2A3CC8E0-0D32-4C1D-BF19-0F8B457D278D} = {A35F039D-AC19-402C-A7CC-AD5BE88C51B8}
+		{FD5366DD-3DB4-4F41-BA2C-DA3FDBBEC75B} = {B9AC02D3-FA68-48E3-ACBA-97C464AA2F88}
+		{E434B8C2-FFD8-45B1-B929-C46EE656BC50} = {EA076EE6-FE8B-4E3D-B7C9-39AED009DD53}
+		{B2459C90-23D4-4712-A6CB-B6CCD874CC71} = {1F62DEBA-E08B-43EA-818D-CC43908EF9CE}
 	EndGlobalSection
 EndGlobal
