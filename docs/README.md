@@ -53,6 +53,7 @@ This documentation is written for Claude instances helping developers write plug
 - [Probing](api/probing.md) — probing operations: measuring cycles, their geometry, actions and templates
 - [PLM](api/plm.md) — writing a PLM extension, PLM connections, project upload, tools from PLM
 - [UI](api/ui.md) — main form, viewport, view cube, dialogs, SimplePropIterator, CamApiInspectorWindow, the inspector inside your own window, context menus
+- [UI automation](api/ui-automation.md) — read and drive the ENCY interface as a user does: element tree, snapshots, actions, operations, watches and events
 
 ### CAMIPC domain reference
 - [Connection](ipc/connection.md) — DLL loading, IIpcHelper, TExecuteContext, long-running work, event listeners
@@ -67,6 +68,7 @@ This documentation is written for Claude instances helping developers write plug
 - [NC & simulation](ipc/nc-simulation.md) — differences from CAMAPI NC domain
 - [Simulation scene](ipc/simulation-scene.md) — differences from CAMAPI simulation scene
 - [UI](ipc/ui.md) — main form, viewport, view cube, PrimeView, PrimeViewModel
+- [UI automation](ipc/ui-automation.md) — differences from CAMAPI UI automation: deadlines, the prime, CAM tabs and start page providers, reconnection
 - [Extra](ipc/extra.md) — CloudsApp, FunctionalTest, Extension.PLM
 - [Macros — record & save over IPC](ipc/macros.md) — MacroManager → builder → commands, recording lifecycle, command schema, guard cases
 

@@ -1,9 +1,9 @@
 # 2.5D Features of Drawings — CAMAPI Reference
 
-> Read the 2.5D features of the drawings (SCAD drawings) in the geometry tree: the outline of the part, holes, pockets, windows, slots, bosses and turned features — their levels, section loops, wall and edge attributes, array members, shapes — plus the part itself with its stock thickness, and the annotations (PMI) bound to each of them. You need it to build machining from a drawing: the feature gives the geometry in its own LCS, the bound annotations give tolerances, threads and roughness. Read only.
+> Read the 2.5D features of the drawings (SCAD drawings) in the geometry tree: the outline of the part, holes, pockets, windows, slots, bosses and turned features — their levels, section loops, wall and edge attributes, array members, shapes — plus the part itself with its stock thickness and the views of the sheet, and the annotations (PMI) bound to each of them. You need it to build machining from a drawing: the feature gives the geometry in its own LCS, the bound annotations give tolerances, threads and roughness. Read only.
 
 **Namespace:** `CAMAPI.Feature25D`; the feature types are in `CAMAPI.FeatureFinder`, the annotations in `CAMAPI.Pmi`
-**Helper:** `Feature25DHelper` in `CAMAPI.DotnetHelper.Feature25D` (a namespace of its own, add the `using`); `GetFeaturesByType` in `FeatureFinderHelper`; the annotations — the Pmi helpers ([pmi.md](pmi.md))
+**Helpers:** `Feature25DHelper` and `Feature25DViewHelper` in `CAMAPI.DotnetHelper.Feature25D` (a namespace of its own, add the `using`); `GetFeaturesByType` in `FeatureFinderHelper`; the annotations — the Pmi helpers ([pmi.md](pmi.md))
 **Over IPC:** not available. These interfaces are in process only: CAMIPC does not give them, and there is no `CAMIPC.Feature25D` library
 **Related:** [feature-finder.md](feature-finder.md) (`ICamApiFeature`, `ICamApiFeatureFinder`), [pmi.md](pmi.md) (`ICamApiPmi`, `ICamApiPmiCallout`), [geometry.md §9](geometry.md#9-icamapicurve-and-icamapicurve5d) (`ICamApiCurve`)
 
@@ -41,7 +41,8 @@ ICamApiFeatureFinder.GetFeaturesByType(caft25D…)
   │         └─ Pmi[i]     → ICamApi25DPmiBinding → Pmi → ICamApiPmi
   └─ ICamApiFeature  (FeatureType caft25DPart)
        └─ (QI) ICamApi25DPart
-            └─ Pmi[i]     → ICamApi25DPmiBinding
+            ├─ Pmi[i]     → ICamApi25DPmiBinding
+            └─ View[i]    → ICamApi25DView        (views of the sheet)
 ```
 
 - **Feature types.** `caft25DOutline` — the outer contour of the part (the material inside). `caft25DHole`, `caft25DPocket`, `caft25DSlot`, `caft25DWindow` — cuts: the material inside the loops is removed between the levels. `caft25DBoss` — a body: the material inside stays. `caft25DTurned` — a turned feature ([§6](#6-turned-features-icamapi25dturned-icamapi25dspan)). `caft25DPart` — the part of the drawing: thickness, size and general annotations ([§8](#8-icamapi25dpart)).
@@ -50,7 +51,7 @@ ICamApiFeatureFinder.GetFeaturesByType(caft25D…)
 - **Indexes** are `0..Count-1`; an index outside is an error.
 - **Absent items.** An interface property or result is nil when the item is absent: the helper returns a null wrapper — check `.IsNull`. A string is empty when absent; COM interop gives `null` for it, the helpers return `""`.
 - **Texts "for the log"** (`Assumption`, `Note`, `Title`) explain the analysis: they come in English, are not localized, and are not for the user interface and not for parsing.
-- **Live objects and copies.** `ICamApi25DFeature` and `ICamApi25DPart` are one object per feature and give its current data. The objects got from them — levels, loops, annotations, the shape, the turned surfaces — are copies taken at the call and do not change.
+- **Live objects and copies.** `ICamApi25DFeature` and `ICamApi25DPart` are one object per feature and give its current data. The objects got from them — levels, loops, annotations, the shape, the turned surfaces, the views — are copies taken at the call and do not change.
 - **Change.** The data change when the drawing is exported again, and so does `ICamApiFeatureFinder.UpdateStamp`. Read a feature in one pass on the main thread (the export runs there too); read it again when `UpdateStamp` changes.
 
 ---
@@ -339,9 +340,73 @@ The part of a drawing: the feature of type `caft25DPart` cast with `As25DPart()`
 | `IsAnalyzed()` | `bool` | The drawing was analyzed |
 | `Thickness()` | `double` | Stock thickness along Z; 0 — not defined |
 | `Size()` | `TST3DPoint` | Part extents: X, Y — of the main view, Z — the same as `Thickness` |
-| `PmiCount()` | `int` | General annotations of the part: general roughness, technical requirements (`BindMethod` `ca25bmGeneral`) |
+| `PmiCount()` | `int` | General annotations of the part: general roughness, technical requirements, fields of the title block (`BindMethod` `ca25bmGeneral`). A field of the title block with the material, the surface treatment or the heat treatment comes twice, as two bindings of the same annotation: the field (`ca25ppTitleBlock`) and its meaning (`ca25ppMaterial`, `ca25ppSurfaceTreatment`, `ca25ppHeatTreatment`) |
 | `GetPmi(index)` | `ComWrapper<ICamApi25DPmiBinding>` | Annotation `index` |
 | `TextUnits()` | `TCamApiPmiWrittenUnits` | Units of the drawing text: what a number written without a unit is in — the units of the file the drawing was imported from. `pwuNone` — not known (a drawing made in SCAD: project units) or neither mm nor inches. Values in project units: `ICamApiPmiValue.NominalInProjectUnits` |
+| `ViewCount()` | `int` | Views of the sheet the drawing analysis tied to the part: the main view and the views projected from it (side views, sections, details); a view it could not tie (an isometric view) or a view without a scale is not here. 0 — the drawing was not analyzed, or the part was read from a file written before the views were kept: export the drawing again |
+| `GetView(index)` | `ComWrapper<ICamApi25DView>` | View `index` ([below](#views-of-the-sheet-icamapi25dview)) |
+
+The material, the surface treatment and the heat treatment are the `Text` of the annotation bound with that parameter:
+
+```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.DotnetHelper.Feature25D;
+using CAMAPI.Feature25D;
+
+// partCom: ComWrapper<ICamApi25DPart>
+var pmiCount = partCom.PmiCount();
+for (var i = 0; i < pmiCount; i++)
+{
+    using var bindingCom = partCom.GetPmi(i);
+    if (bindingCom.Parameter() != TCamApi25DPmiParameter.ca25ppMaterial)
+        continue;
+    using var pmiCom = bindingCom.GetPmi();
+    Console.WriteLine($"material: {pmiCom.Text()}");
+}
+```
+
+The general edge break of the part (`ca25ppEdgeBreak`) gives the size of its chamfer or round in the callout of the annotation: `AsPmiCallout()` of `bindingCom.GetPmi()` ([pmi.md §5](pmi.md#5-parsed-callouts-values-and-thread-designations)).
+
+### Views of the sheet: ICamApi25DView
+
+A view of the drawing sheet tied to the part (`GetView(index)`): where it lies on the sheet and how it shows the part — a copy taken at the call. Helper: `Feature25DViewHelper` (`CAMAPI.DotnetHelper.Feature25D`).
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `IsMain()` | `bool` | The main view: the X and Y of the part are taken from it |
+| `SheetMin()` | `TST2DPoint` | Corner of the extents of the view on the sheet with the least X and Y |
+| `SheetMax()` | `TST2DPoint` | Corner of the extents of the view on the sheet with the greatest X and Y |
+| `SheetOrigin()` | `TST2DPoint` | Point of the sheet where the view shows `PartOrigin` |
+| `PartOrigin()` | `TST3DPoint` | Point of the part shown at `SheetOrigin`; along `N` (below) it lies on the cutting plane when the view is a section |
+| `PartDirectionAlongSheetX()` | `TST3DPoint` | Direction of the part the view shows along the X of the sheet: a unit vector, perpendicular to `PartDirectionAlongSheetY` |
+| `PartDirectionAlongSheetY()` | `TST3DPoint` | Direction of the part the view shows along the Y of the sheet: a unit vector |
+| `Scale()` | `double` | Scale of the view as written on the drawing: length on the sheet per length of the part, 1 — natural size, 0.5 — 1:2; always greater than 0 |
+
+- **Coordinates.** The sheet points (`SheetMin`, `SheetMax`, `SheetOrigin`) are in the coordinates of the drawing plane, as the objects of the plane in the drawing API (SCADAPI); to the model they go by the matrix of the plane (`IScadApiPlane.Matrix`), then by `IScadApiModel.GetDrawingToModelMatrix`. The part points and directions (`PartOrigin`, `PartDirectionAlongSheetX`, `PartDirectionAlongSheetY`) are in the LCS of the part (`Lcs()` of the `caft25DPart` feature).
+- **Part to sheet.** A part point `P` is drawn at the sheet point `SheetOrigin + Scale * (D * PartDirectionAlongSheetX, D * PartDirectionAlongSheetY)`, `D = P - PartOrigin`; `*` between two vectors is the dot product.
+- **Sheet to part.** A sheet point `S` of the view shows the part points `PartOrigin + ((S - SheetOrigin).X * PartDirectionAlongSheetX + (S - SheetOrigin).Y * PartDirectionAlongSheetY) / Scale + t * N`, `N = PartDirectionAlongSheetX x PartDirectionAlongSheetY` (the cross product) — the direction to the viewer: the view looks at the part along `-N`.
+
+```csharp
+// partCom: ComWrapper<ICamApi25DPart>; p: TST3DPoint in the LCS of the part
+var viewCount = partCom.ViewCount();
+for (var i = 0; i < viewCount; i++)
+{
+    using var viewCom = partCom.GetView(i);
+    var origin = viewCom.PartOrigin();
+    var alongX = viewCom.PartDirectionAlongSheetX();
+    var alongY = viewCom.PartDirectionAlongSheetY();
+    var sheetOrigin = viewCom.SheetOrigin();
+    var scale = viewCom.Scale();
+    var dx = p.X - origin.X;
+    var dy = p.Y - origin.Y;
+    var dz = p.Z - origin.Z;
+    var sheetX = sheetOrigin.X + scale * (dx * alongX.X + dy * alongX.Y + dz * alongX.Z);
+    var sheetY = sheetOrigin.Y + scale * (dx * alongY.X + dy * alongY.Y + dz * alongY.Z);
+    Console.WriteLine($"view {i}{(viewCom.IsMain() ? " (main)" : "")}: sheet ({sheetX:0.###}, {sheetY:0.###})");
+}
+```
+
+> **Direct access (IDL):** `ICamApi25DPart.ViewCount`, `View[Index]` → `ICamApi25DView`; the members of `ICamApi25DView` are read-only properties.
 
 ---
 
@@ -449,6 +514,10 @@ What an annotation defines in the feature (`Parameter`); the level or the annota
 | 16 | `ca25ppGeneralNote` | General note of the part |
 | 17 | `ca25ppText` | Other text of the part |
 | 18 | `ca25ppTitleBlock` | Field of the title block: `TitleBlockField` |
+| 19 | `ca25ppMaterial` | Material of the part (a technical requirement or a field of the title block): the text of the annotation is the material. The field of the title block comes twice: `ca25ppTitleBlock` and `ca25ppMaterial` (`ICamApi25DPart.Pmi`) |
+| 20 | `ca25ppEdgeBreak` | General edge break of the part: the size of the chamfer or the round is in the callout of the annotation (`ICamApiPmiCallout`) |
+| 21 | `ca25ppSurfaceTreatment` | Surface treatment or coating of the part (a technical requirement or a field of the title block): the text of the annotation is the treatment. The field of the title block comes twice: `ca25ppTitleBlock` and `ca25ppSurfaceTreatment` (`ICamApi25DPart.Pmi`) |
+| 22 | `ca25ppHeatTreatment` | Heat treatment of the part (a technical requirement or a field of the title block): the text of the annotation is the treatment. The field of the title block comes twice: `ca25ppTitleBlock` and `ca25ppHeatTreatment` (`ICamApi25DPart.Pmi`) |
 
 ---
 
@@ -488,7 +557,8 @@ public static void ListDrawingFeatures(ComWrapper<ICamApiApplication> applicatio
             using var partCom = featureCom.As25DPart();
             if (partCom.IsNull)
                 continue;
-            output.WriteLine($"{partCom.DrawingNode()}: thickness {partCom.Thickness()}, text units {partCom.TextUnits()}");
+            output.WriteLine($"{partCom.DrawingNode()}: thickness {partCom.Thickness()}, text units {partCom.TextUnits()}, " +
+                             $"{partCom.ViewCount()} view(s)");
             var generalCount = partCom.PmiCount();
             for (var i = 0; i < generalCount; i++)
             {
@@ -554,3 +624,5 @@ Call it inside `IExtensionUtility.Run` and turn any exception into `rsError` ([e
 - **Segment parameters refer to the curve as given.** Change a copy from `GetCurve()` (for example `Inverse()`) only after you have mapped the segments; each `GetCurve()` call gives a new copy.
 - **Texts for the log.** `Assumption`, `Note` and `Title` are English explanations of the analysis: do not show them as UI text and do not parse them.
 - **Annotations are copies.** `ICamApi25DPmiBinding.GetPmi()` is the annotation as it was when the drawing was exported, not the live drawing annotation.
+- **Title-block fields come twice.** A field of the title block with the material, the surface treatment or the heat treatment is two bindings of the same annotation in `ICamApi25DPart.GetPmi`: `ca25ppTitleBlock` and its meaning. Filter by `Parameter()` instead of counting the bindings.
+- **No views in an older file.** `ViewCount()` is 0 when the drawing was not analyzed or the part was read from a file written before the views were kept: export the drawing again.

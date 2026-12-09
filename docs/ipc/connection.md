@@ -1,6 +1,6 @@
 # Connecting a .NET Application to a Running ENCY Instance
 
-This guide covers connecting a standalone .NET process (console app, WPF app, etc.) to a live ENCY instance via IPC. For in-process plugins loaded by ENCY itself, see the extension entry points guide; the IPC layer is only needed for out-of-process automation.
+This guide covers connecting a standalone .NET process (console app, WPF app, etc.) to a live ENCY instance via IPC. For in-process plugins loaded by ENCY itself, see the [extension entry points guide](../general/extension-entry-points.md) and [entry-points.md](../api/entry-points.md); the IPC layer is only needed for out-of-process automation.
 
 Reference example: `ApplicationNet/CreateOperations/project/main/CamHelper.cs`. The same connection class is used by:
 
@@ -14,11 +14,13 @@ Reference example: `ApplicationNet/CreateOperations/project/main/CamHelper.cs`. 
 
 The IPC bridge is provided by `CAMIPC.Helper.Cam.dll`, which ships in the ENCY installation folder. The DLL exposes a single C export, `CreateHelper`, that returns an `IIpcHelper` COM interface (`CAMIPC.Helper`). From there you enumerate running ENCY instances, pick one, and receive an `ICamIpcApplication` that gives access to the CAM API over a socket-based IPC channel.
 
-Most calls that cross the IPC channel take a `ref TExecuteContext` argument; check `executeContext.ResultStatus.Code` after each one. The calls that manage the connection itself (`WaitForStarted`, `StartAsyncWork`, `GetPort`, `Close`, ...) take `out TResultStatus` instead, and properties, `GetInstanceId` and the accessors of most lists (`Count()`, `Get(index)`) take neither.
+Most calls that cross the IPC channel take a `ref TExecuteContext` argument; check `executeContext.ResultStatus.Code` after each one. The calls of `ICamIpcApplication` that manage the connection itself (`WaitForStarted`, `StartAsyncWork`, `GetPort`, `Close`, ...) take `out TResultStatus` instead, and properties, `GetInstanceId` and the accessors of most lists (`Count`, `Get(index)`) take neither. The lists of instances and primes are the exception: `ICamIpcListApplication.Get(index, ref ctx)` / `GetByProcessId(processId, ref ctx)` and `ICamIpcListPrimeViewModel.Get(index, ref ctx)` take a context.
 
 The extension methods of `CAMIPC.DotnetHelper` (`IpcHelperHelper`, `ApplicationListHelper`, `ApplicationHelper`, ...) create the context, make the call inside `ComWrapper.Invoke` and throw on `rsError`. The snippets below use them where they exist and show the raw call where a context has to be set up by hand.
 
-`CAMIPC.IpcInteraction` (IPC servers, message senders, JSON parsers, the event-listener manager) and `IIpcHelperInternal` are internal plumbing of the helper DLL and of ENCY itself; client code does not call them.
+`CAMIPC.IpcInteraction` (IPC servers, message senders, JSON parsers, request executors, the event-listener manager, the instance-state wait, network pairing of devices) and `IIpcHelperInternal` are internal plumbing of the helper DLL and of ENCY itself; client code does not call them. The interface of `CAMIPC.IpcInteraction` a client does meet is `IIpcLogger`, the type of `IIpcHelper.Logger` ([below](#primes)).
+
+`CAMIPC.Singletons` declares `ICamIpcPaths` — the folders of the instance and `GetInstanceId`, reached as `ICamIpcApplication.Paths` (helper `appCom.Paths()`); see [application.md](application.md#icamipcpaths).
 
 ---
 
@@ -34,7 +36,7 @@ using CAMHelper.NativeLibUtils;
 // private delegate IntPtr CreateHelperDelegate();
 
 // Adjust path to match the installed ENCY version
-const string camFolder = @"C:\Program Files\ENCY Software\ENCY 2\Bin64";
+const string camFolder = @"C:\Program Files\ENCY Software\ENCY 3\Bin64";
 var helperPath = Path.Combine(camFolder, "CAMIPC.Helper.Cam.dll");
 
 if (!File.Exists(helperPath))
@@ -130,7 +132,7 @@ public class CamHelper : IDisposable
 
     public CamHelper()
     {
-        const string camFolder = @"C:\Program Files\ENCY Software\ENCY 2\Bin64";
+        const string camFolder = @"C:\Program Files\ENCY Software\ENCY 3\Bin64";
         var helperPath = Path.Combine(camFolder, "CAMIPC.Helper.Cam.dll");
         if (!File.Exists(helperPath))
             throw new FileNotFoundException($"CAMIPC.Helper.Cam.dll not found: {helperPath}");
@@ -199,7 +201,7 @@ An instance found in the list or just started may not be ready for every call ye
 TExecuteContext
 ├── ExecuteSettings: TExecuteSettings
 │   ├── ThreadHandle: integer   // 0 = main thread (default)
-│   └── Timeout: integer        // ms; 0 = use ENCY default timeout; -1 = send asynchronously
+│   └── Timeout: integer        // ms for the whole call; 0 (default) = no limit; -1 = send asynchronously
 └── ResultStatus: TResultStatus
     ├── Code: TResultStatusCode // rsSuccess | rsError
     └── Description: string     // error message when Code == rsError
@@ -218,9 +220,11 @@ if (executeContext.ResultStatus.Code == TResultStatusCode.rsError)
     throw new Exception("GetActiveProject failed: " + executeContext.ResultStatus.Description);
 ```
 
-`ThreadHandle` selects which thread inside ENCY processes the call. The default (0) is the main thread. Most API calls must run on the main thread.
+`ThreadHandle` selects which thread inside ENCY processes the call. The default (0) is the main thread. Most API calls must run on the main thread. `ICamIpcApplication.RegisterWorkingThread(threadHandle, out ResultStatus)` / `UnregisterWorkingThread(threadHandle, out ResultStatus)` (helpers `RegisterWorkingThread(threadHandle)` / `UnregisterWorkingThread(threadHandle)`) register and remove a thread that processes asynchronous commands.
 
-The helpers always pass a fresh default context. When a call needs other settings (a longer timeout, an asynchronous send), make the raw call inside `Invoke` as above.
+`Timeout` limits the whole call, in milliseconds. `0` (the default) and negative values other than `-1` mean no limit; `-1` queues the command and answers at once ([below](#asynchronous-calls-and-iasyncresult)). A call that timed out may still run in ENCY.
+
+The helpers pass a fresh default context, except those that set it up for a worker thread or an asynchronous send ([below](#asynchronous-calls-and-iasyncresult)). When a call needs other settings (a longer timeout, an asynchronous send), make the raw call inside `Invoke` as above.
 
 ---
 
@@ -232,10 +236,10 @@ The immediate answer only says that ENCY took the command on. How it ended is as
 
 | Member | Helper (`ApplicationHelper`) | Purpose |
 |---|---|---|
-| `StartAsyncWork(out ResultStatus)` | `StartAsyncWork()` | Start the local IPC server that receives the answers of asynchronous commands. Without it ENCY has nowhere to send them |
+| `StartAsyncWork(out ResultStatus)` | `StartAsyncWork()` | Start the local IPC server that receives the answers of asynchronous commands. Without it ENCY has nowhere to send them. A success may come without a listener: check `IsAsyncWorkStarted`, without it the results of `Timeout = -1` are lost |
 | `WaitForAsyncWork(timeout, out ResultStatus)` | `WaitForAsyncWork(timeoutMs)` | Wait for the asynchronous command **this thread** sent last and report how it ended. Error when the command failed, when nothing was sent asynchronously from this thread, or when the answer did not arrive in time |
 | `IsAsyncWorkStarted` | `IsAsyncWorkStarted()` | Whether `StartAsyncWork` is in effect. Code that only borrows the answers must leave the listener as it found it: stopping a listener the application started itself cuts it off from its own answers |
-| `StopAsyncWork(out ResultStatus)` | `StopAsyncWork()` | Stop the local server |
+| `StopAsyncWork(out ResultStatus)` | `StopAsyncWork()` | Stop the local server; waits for a `StartAsyncWork` or `StopAsyncWork` of this application running on another thread |
 | `IsBusy` | `IsBusy()` | ENCY is answering an IPC request; counts the asynchronous work it has taken on and not finished |
 
 Pattern — what `TechnologistHelper.CalculateAllOperationsToolpathSync` does:
@@ -273,7 +277,7 @@ finally
 }
 ```
 
-Ready-made helpers: `TechnologistHelper.CalculateAllOperationsToolpathAsync(calcLinksBetweenOperations)` and `CalculateAllOperationsToolpathSync(appCom, calcLinksBetweenOperations, timeoutMs, pollMs)`, `NestingHelper.RunAsync(appCom, autoAddSheets, startTimeoutMs)`. Not every call can be sent asynchronously: `ICamIpcUserAccount.GetAccessToken` answers `rsError` at once with `Timeout = -1`.
+Ready-made helpers: `TechnologistHelper.CalculateAllOperationsToolpathAsync(calcLinksBetweenOperations)` and `CalculateAllOperationsToolpathSync(appCom, calcLinksBetweenOperations, timeoutMs, pollMs)`, `NestingHelper.RunAsync(appCom, autoAddSheets, startTimeoutMs)`. `CalculateAllOperationsToolpathSync` throws `TimeoutException` when ENCY is still busy after `timeoutMs`, and an exception when the calculation raised; an operation that simply did not compute is marked as failed in the project while the calculation ends normally, so read the result off the operations. Not every call can be sent asynchronously: `ICamIpcUserAccount.GetAccessToken` answers `rsError` at once with `Timeout = -1`.
 
 **`IAsyncResult`.** `CAMIPC.AsyncResult` declares `IAsyncResult` (`WaitFor(timeout) → boolean`, `GetResult(timeout) → IUnknown*`, `GetResultStatus(timeout) → TResultStatus`) and `IAsyncAnswersListener` (`Port`, `GetResult(messageId, timeout, out ret) → boolean`), but no method of the public IPC interfaces returns them in this release. Asynchronous results come through `WaitForAsyncWork` as shown above.
 
@@ -347,7 +351,7 @@ CheckStatus(ctx, nameof(ICamIpcApplication.GetActiveProject));
 
 Common failure causes over IPC:
 - ENCY process exited between `GetRunningCamAppList` and the actual call — the call returns `rsError` with a connection error description. `IsAlive` turns false; `ProcessId` stays readable.
-- Timeout exceeded — increase `ExecuteContext.ExecuteSettings.Timeout`.
+- Timeout exceeded — increase `ExecuteContext.ExecuteSettings.Timeout` (`0` means no limit). The call that timed out may still run in ENCY.
 - Calling on the wrong thread handle — use the default (0) unless you have a specific reason to target another thread.
 
 ---
@@ -376,6 +380,8 @@ using var errorsCom = winAppCom.Close(false);
 helperCom.KillCamApp(consoleAppCom.ProcessId());
 ```
 
+`KillCamApp(processId, ref ctx)` (helper `KillCamApp(processId)`, throws on `rsError`) kills the process and waits up to 5 seconds for its end — a windowed instance through its prime. No such process is a success; a process that is no ENCY of this installation, a denied access or a process still running after the wait are errors.
+
 ### Primes
 
 A windowed instance lives in a prime — the window that hosts the instance tabs and the start page. `IIpcHelper` reaches primes too; the prime object, `ICamIpcPrimeViewModel`, is described in [ui.md](ui.md#icamipcprimeviewmodel).
@@ -383,8 +389,8 @@ A windowed instance lives in a prime — the window that hosts the instance tabs
 | Method | Helper | Description |
 |---|---|---|
 | `CreatePrime(args, ref ctx) → ICamIpcPrimeViewModel*` | — | Starts a new prime |
-| `GetPrime(processId, ref ctx) → ICamIpcPrimeViewModel*` | — | An existing prime by process ID |
-| `GetPrimes(ref ctx) → ICamIpcListPrimeViewModel*` | `GetPrimes()` | Primes started from the same installation as this helper. A prime that is exiting is not listed; one that is starting is waited for, and one that does not become ready in time is not listed (the call still succeeds) |
+| `GetPrime(processId, ref ctx) → ICamIpcPrimeViewModel*` | `GetPrime(processId)` | An existing prime by process ID; the helper returns a null wrapper (`IsNull`) when no running prime has this ID, for instance the ID of an ENCY instance |
+| `GetPrimes(ref ctx) → ICamIpcListPrimeViewModel*` | `GetPrimes()`, `TryGetPrimes(out primesCom, out description)` | Primes started from the same installation as this helper. A prime that is exiting is not listed; one that is starting is waited for, and one that does not become ready in time is not listed (the call still succeeds). `TryGetPrimes` returns `false`, a null list and the error text instead of throwing; it waits up to 30 s for a starting prime |
 | `KillPrime(processId, ref ctx)` | — | Kills the prime process |
 | `GetPrimeView(primeViewModel, ref ctx)` | — | **Deprecated:** `ICamIpcPrimeView` is not implemented and the call returns no object. To start an instance in a prime use `ICamIpcPrimeViewModel.CreateApplication` |
 

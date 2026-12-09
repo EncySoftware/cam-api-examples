@@ -337,7 +337,7 @@ The example treats a null result as an object that is not resolved in this sessi
 | `ICamApiProject.PLMItemId` / `PLMConnectionId` | `PLMItemId()` / `PLMConnectionId()` (`ProjectHelper`) | Identifier of the project inside the PLM system and of the PLM connection (`Guid`), if the project was loaded from PLM ([project.md](project.md#icamapiproject)) |
 | `ICamApiImportedGeometryEntity.ImportedFromPLM` / `PLMObjectID` | `ImportedFromPLM()` / `PLMObjectID()` (`ImportedGeometryEntityHelper`) | Whether an imported model came from a PLM system, and its ID in the PLM manager ([geometry.md](geometry.md#icamapiimportedgeometryentity-imported-folder-metadata)) |
 | `ICamApiApplicationMainForm.LoadProjectFromPLM`, `ExportProjectToPLM`, `ConnectPLMConnection`, `DisconnectPLMConnection` | Same names, each taking `long connectionId` (`ApplicationMainFormHelper`) | PLM commands of the main window ([ui.md](ui.md#methods--plm-and-cloud)) |
-| `ICamApiApplicationMainForm.GetUiPLMInfo` | — (call through `Invoke`) | State of the PLM connections in the main window ([ui.md](ui.md#icamapimainformuiinfo--ui-state-snapshot)) |
+| `ICamApiMainFormUiInfo.GetUiPLMInfo` | — (call through `Invoke` on the wrapper from `GetUiInfo()` of `ApplicationMainFormHelper`) | State of the PLM connections in the main window: `ICamApiMainFormUiPLMInfo` with `GetCount()` and `GetUiPLMInfoItem(Index)` → `ICamApiMainFormUiPLMInfoItem` (`GetCaption()`, `GetConnected()`, `GetSupportPrj()`, `GetConnectionId()`) ([ui.md](ui.md#icamapimainformuiinfo--ui-state-snapshot)) |
 
 ### ImportToolsFromPLM
 

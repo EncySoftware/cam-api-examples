@@ -8,7 +8,7 @@ For full property and method descriptions see the CAMAPI reference: [`docs/api/t
 
 ## General IPC Differences
 
-Every IPC interface of this domain except `ICamIpcMachiningTool` carries an additional `GetInstanceId()` method that returns the opaque string handle used internally by the IPC message bus. You do not need to call this directly in typical extension code.
+Every IPC interface of this domain except `ICamIpcMachiningTool` and the handler interface `ICamIpcHandlerMachinesLibraryCurrentMachineChanged` carries an additional `GetInstanceId()` method that returns the opaque string handle used internally by the IPC message bus. You do not need to call this directly in typical extension code.
 
 Procedures that take an `out TResultStatus` parameter in CAMAPI are replaced in CAMIPC by a `[in, out] struct TExecuteContext*` parameter. The `TExecuteContext` carries both the error status (`ResultStatus`) and the execution settings for the IPC transport — see [connection.md](connection.md#texecutecontext).
 
@@ -163,7 +163,7 @@ Tool connector enumeration is not available over IPC; use the CAMAPI layer (in-p
 **Interface uuid:** `18cc27d0-9d02-4ad6-9c97-2a9a8862991a`
 **Helper:** `MachineEvaluatorHelper`
 
-The IPC evaluator carries the full kinematic API of `ICamApiMachineEvaluator` — solving positions, matrices, axes, feed and spindle state, robot flips and rails ([semantics](../api/tools-machine.md#icamapimachineevaluator)). Over IPC every method takes `[in, out] TExecuteContext*`, and the read-only CAMAPI properties are functions:
+The IPC evaluator carries the full kinematic API of `ICamApiMachineEvaluator` — solving positions, matrices, axes, feed, spindle and coolant state, robot flips and rails ([semantics](../api/tools-machine.md#icamapimachineevaluator)). Over IPC every method takes `[in, out] TExecuteContext*`, and the read-only CAMAPI properties are functions:
 
 | CAMAPI property | CAMIPC function |
 |---|---|
@@ -181,10 +181,12 @@ The IPC evaluator carries the full kinematic API of `ICamApiMachineEvaluator` �
 
 | Source | Helper | Notes |
 |---|---|---|
-| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper does not check the returned status |
+| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper throws on `rsError` |
 | `ICamIpcMcdChannel.GetMachineEvaluator(ctx)` | `channelCom.MachineEvaluator()` | Live evaluator at the simulation cursor of a channel ([nc-simulation.md](nc-simulation.md#icamipcmcdchannel--simulation-channels)). Reflects the last simulated frame — read it on a paused or stepped cursor. Its mutating methods act on the live simulation machine state |
 | `ICamIpcApplicationMainForm.GetGlobalMachineEvaluator(ctx)` | `mainFormCom.GetGlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Fails when the project has no machine to show |
 | `ICamIpcMachineCLDReceiver.GetMachineEvaluator()` | `receiverCom.MachineEvaluator()` | The live evaluator of an operation that makes machine CLData; valid for the duration of the solver call only ([nc-simulation.md](nc-simulation.md#icamipcmachinecldreceiver--machine-side-receiver)) |
+
+An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamipcredundantaxesoptimizer) of an operation puts into a machine pose.
 
 ### Helper methods
 
@@ -210,6 +212,7 @@ The IPC helper names differ from the CAMAPI ones (`AbsoluteMatrix()` here, `GetA
 | `AxisValue(int index)` / `SetAxisValue(int index, double value)` | `double` | `GetAxisValue` / `SetAxisValue` |
 | `AxisDefined(int index)` / `SetAxisDefined(int index, bool defined)` | `bool` | `GetAxisDefined` / `SetAxisDefined` |
 | `ChannelCount()` / `ChannelFeed(int channelIndex)` | `int` / `TCamApiChannelFeedState` | `GetChannelCount` / `GetChannelFeed` |
+| `ChannelCoolant(int channelIndex)` | `TCamApiChannelCoolantState` | `GetChannelCoolant` — coolant state of the channel ([semantics](../api/tools-machine.md#feed-spindles-and-coolant)) |
 | `ActiveSpindleIndex()` / `SpindleCount()` / `SpindleSpeed(int spindleIndex)` | `int` / `int` / `TCamApiSpindleSpeedState` | `GetActiveSpindleIndex` / `GetSpindleCount` / `GetSpindleSpeed` |
 | `IsRobot()` | `bool` | `GetIsRobot` |
 | `Flip(TCamApiRobotFlip)` / `SetFlip(TCamApiRobotFlip, bool)` | `bool` | `GetFlip` / `SetFlip` |
@@ -280,7 +283,7 @@ All three are indexed by axis, read/write, and take **no** `TExecuteContext`:
 | Interface | uuid | Members | Helper |
 |---|---|---|---|
 | `ICamIpcMachineConfigurationRobot6thAxisControl` | `61697d9f-e8e7-45c4-9f85-035ef6c8f56e` | `Mode` (R); `SetModeVector(VecType, ctx)`, `SetModeVectorCustom(CustomVec, ctx)`, `SetModeToolPath(Angle, TangentApproxType, TangentApproxValue, ctx)`, `SetModePoint(PointType, ctx)`, `SetModePointCustom(CustomPoint, ctx)`, `SetLeadDir(Enabled, DirType, ctx)`, `SetLeadDirCustom(Enabled, FromPoint, ToPoint, ctx)`; `IsVector`, `IsVectorCustom`, `IsToolPath`, `IsPoint`, `IsPointCustom`, `IsLeadDir`, `IsLeadDirCustom` (out parameters) | `MachineConfigurationRobot6thAxisControlHelper` — same method names, `Mode()` for the property |
-| `ICamIpcMachineConfigurationRobotRotaryTable` | `c7a169a3-3ac1-4e6e-bb8a-e007212fb0d5` | `PositioningMode` (R); `SetVec(VecType, PositioningMode, ctx)`, `SetVecCustom(CustomVec, PositioningMode, ctx)`, `SetPositioningMode(Mode, ctx)`; `IsVec`, `IsVecCustom` (out parameters) | `MachineConfigurationRobotRotaryTableHelper` — same method names, `PositioningMode()` for the property |
+| `ICamIpcMachineConfigurationRobotRotaryTable` | `c7a169a3-3ac1-4e6e-bb8a-e007212fb0d5` | The "Align tool" of the setup tab. `PositioningMode` (R); `SetVec(VecType, PositioningMode, ctx)`, `SetVecCustom(CustomVec, PositioningMode, ctx)`, `SetPositioningMode(Mode, ctx)`; `IsVec`, `IsVecCustom` (out parameters) | `MachineConfigurationRobotRotaryTableHelper` — same method names, `PositioningMode()` for the property |
 
 ---
 
@@ -295,7 +298,7 @@ All three are indexed by axis, read/write, and take **no** `TExecuteContext`:
 | `CurrentMachine` (R) | `CurrentMachine()` | Returns `ICamIpcMachineInfo*` |
 | `FindMachine(Guid, FilePath, TypeName)` | `FindMachine(Guid guid, string filePath, string typeName)` | Parameter names are capitalized vs. CAMAPI but semantics are identical |
 | `LoadMachineFromFile(SchemaFilePath, TypeName)` | `LoadMachineFromFile(string schemaFilePath, string typeName)` | Loads a schema file outside the scan folders; `""` as the type picks the first machine type in the file |
-| `GetMachines()` | `EnumerateMachines()` | `ICamIpcMachineInfoIterator` (`Next()`, `Current()`, `Reset()`); the helper disposes each wrapper on the next step |
+| `GetMachines()` | `EnumerateMachines()` | `ICamIpcMachineInfoIterator` (uuid `1e8a4c73-9d52-4f16-8b3a-6c7d0e9f2a41`: `Next()`, `Current()`, `Reset()`, `GetInstanceId()`); the helper disposes each wrapper on the next step |
 | `GetScanFolders()` | `ScanFolders()` | `IListString*` |
 | `AddScanFolder(Path)` / `RemoveScanFolder(Path)` / `Rescan()` | same names | User scan folders persist across restarts |
 | `GetInstanceId()` | — | IPC-only |
@@ -303,9 +306,16 @@ All three are indexed by axis, read/write, and take **no** `TExecuteContext`:
 **Differences from CAMAPI:**
 
 - `LoadMachineFromFile`, `GetMachines`, `GetScanFolders`, `AddScanFolder`, `RemoveScanFolder` and `Rescan` take neither `out TResultStatus` nor a `TExecuteContext` — no status comes back.
-- `RegisterHandler` / `UnregisterHandler` are **not present**. The handler interface of the event, `ICamIpcHandlerMachinesLibraryCurrentMachineChanged.CurrentMachineChanged(HandlerIdent, Machine)` (uuid `5b3e90d7-1a64-4cf8-b2e5-7d04a91c6f52`), is defined in this library; `Machine` is nil when the project is left without a machine. Application events are registered through `ICamIpcApplication.RegisterHandler` ([application.md](application.md)).
+- `RegisterHandler` / `UnregisterHandler` are **not present**, and no helper subscribes to the machine change. The handler interface of the event, `ICamIpcHandlerMachinesLibraryCurrentMachineChanged.CurrentMachineChanged(HandlerIdent, Machine)` (uuid `5b3e90d7-1a64-4cf8-b2e5-7d04a91c6f52`), is defined in this library; `Machine` is nil when the project is left without a machine. Handlers for events of the CAM application are registered through `ICamIpcApplication.RegisterHandler` ([application.md](application.md)).
 
-To apply a found machine, pass its `ICamIpcMachineInfo` to `appCom.SetActiveProjectMachine(machineInfo)`, or call `projectCom.SetMachine(guid, filePath, typeName)` ([project.md](project.md)).
+To apply a found machine, pass it to `appCom.SetActiveProjectMachine(machineInfo)` — the helper takes the raw `ICamIpcMachineInfo`, not a wrapper — or call `projectCom.SetMachine(guid, filePath, typeName)` ([project.md](project.md)):
+
+```csharp
+using var libCom = appCom.MachinesLibrary();
+using var machineInfoCom = libCom.FindMachine(machineGuid, "", "");
+if (!machineInfoCom.IsNull)
+    machineInfoCom.Invoke(machineInfo => appCom.SetActiveProjectMachine(machineInfo));
+```
 
 ---
 
