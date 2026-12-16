@@ -61,7 +61,7 @@ var project = application.GetActiveProject(out var status);
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `projectCom.Id()` | `string` | Unique identifier of the project |
+| `projectCom.Id()` | `string` | Unique identifier of the project. The `ProjectDocumentId` of the project contexts handed to an [`IExtensionToProjectSerializer`](entry-points.md#iextensiontoprojectserializer) matches it; it is restored when the saved project is reopened, and Save As changes it |
 | `projectCom.FilePath()` | `string` | Path to the project file — the file the user opened. A project on an external source (network path, removable drive, cloud folder) is copied to a temp folder and saved back to the source, but the path reported here stays the source one |
 | `projectCom.Technologist()` | `ComWrapper<ICamApiTechnologist>` | Technology tree root |
 | `projectCom.NCMaker()` | `ComWrapper<ICamApiNCMaker>` | NC / G-code generator |
@@ -73,7 +73,7 @@ var project = application.GetActiveProject(out var status);
 | `projectCom.CoordinateSystems()` | `ComWrapper<ICamApiListCoordinateSystem>` | Coordinate systems |
 | `projectCom.Machine()` | `ComWrapper<ICamApiMachine>` | Machine instance |
 | `projectCom.SetMachine(guid, filePath, typeName)` | `void` | Assign a machine to the project by GUID, file path, and type name |
-| `projectCom.LoadMachineFromXmlProp()` | `void` | Rebuild the machine from its current XML properties — the apply step after editing `Machine().XMLProp()`. Also rebuilds the state derived from the machine |
+| `projectCom.LoadMachineFromXmlProp()` | `void` | Rebuild the machine from its current XML properties — the apply step after editing `Machine().XMLProp()`, such as switching a machine configuration selector (`ActiveNode` of a `TCaseNode`) to add or remove a turn table or a tailstock; until it is called, the XML and the machine in memory disagree. Unlike `machineCom.LoadFromOperationXml(xmlProp)`, which reloads the machine object alone, it also rebuilds everything derived from the machine: initial machine state, operations enability, toolpath and simulation. Use it for structural changes of the machine |
 | `projectCom.Simulator()` | `ComWrapper<ICamApiSimulator>` | Simulation manager |
 | `projectCom.SimulationTolerances()` | `ComWrapper<ICamApiSimulationTolerances>` | Simulation tolerance settings of the project |
 | `projectCom.FeatureFinder()` | `ComWrapper<ICamApiFeatureFinder>` | Feature-recognition service — see [feature-finder.md](feature-finder.md) |
@@ -84,7 +84,8 @@ var project = application.GetActiveProject(out var status);
 | `projectCom.PLMItemId()` | `string` | Unique identifier of the project inside the PLM system, if the project was loaded from PLM |
 | `projectCom.PLMConnectionId()` | `Guid` | Unique identifier of the PLM connection, if the project was loaded from PLM |
 | `projectCom.IsModified()` | `bool` | `true` if the project has unsaved changes — a live check of the same condition that triggers the save prompt |
-| `MachineTools` | `ICamApiMachineTools` | Tools installed in the machine magazines of the project; `null` in the classic tools mode. The object follows the current evaluator of the project (a loaded tool set, a changed machine). No helper — `projectCom.InvokeAndWrap(p => p.MachineTools)`; see [tools-machine.md](tools-machine.md) |
+| `projectCom.MachineTools()` | `ComWrapper<ICamApiMachineTools>` | Tools installed in the machine magazines of the project; a null wrapper in the classic tools mode. The object follows the current evaluator of the project (a loaded tool set, a changed machine). The helper lives in `ToolAssembliesHelper`; see [tools-machine.md](tools-machine.md#icamapimachinetools) |
+| `projectCom.AsSimulationScene()` | `ComWrapper<ICamApiSimulationScene>` | The simulation scene of the project, a `QueryInterface` of the project object (no IDL property); null wrapper when the project has no scene — see [simulation-scene.md](simulation-scene.md) |
 
 ### Event handlers
 
@@ -177,6 +178,24 @@ projectCom.SetOperationTool(someOperationId, "12");
 ```
 
 **Reference example:** [`ProjectToolsList/ExtensionToolsListPopupNet/project/main/ExtensionToolsListPopup.cs`](../../ProjectToolsList/ExtensionToolsListPopupNet/project/main/ExtensionToolsListPopup.cs)
+
+### Storing extension data in the project file
+
+`ICamApiProject` has no member for extension data. An extension that keeps its own data with the
+project implements `IExtensionToProjectSerializer` — see
+[entry-points.md](entry-points.md#iextensiontoprojectserializer): the application calls it when the
+project is saved or loaded, when a new empty project is created and right before the project is freed,
+and each of its contexts carries `ProjectDocumentId`, equal to `projectCom.Id()` of the same project.
+Another extension of the library (a utility, a panel) can match the data it keeps against
+`projectCom.Id()` of the active project, as the example below does.
+
+**Reference example:** [`Project/ExtensionProjectSaveLoadNet`](../../Project/ExtensionProjectSaveLoadNet/README.md) —
+an "order card" (JSON document plus a binary payload) saved into the project through a manifest file,
+compressed with `efcNormal`, unchanged files reused on a later save, Save As handled by the new
+`ProjectDocumentId`; the edit utility
+([`EditOrderCard.cs`](../../Project/ExtensionProjectSaveLoadNet/project/main/EditOrderCard.cs)) matches
+`projectCom.Id()` of the active project against the document id the serializer
+([`ProjectSerializer.cs`](../../Project/ExtensionProjectSaveLoadNet/project/main/ProjectSerializer.cs)) received.
 
 ---
 
@@ -799,11 +818,17 @@ G-code). `McdTree()` returns a wrapper around `nil` for groups and uncalculated 
 (`HasToolpath = false`), `RecoveryMcdTree()` when the recovery toolpath is not available — check
 `.IsNull`.
 
-Each `ICamApiMcdNode` exposes `Caption()` (as shown in the simulation tree), `Info()` (per-type
-detail — the last point coordinates of a GOTO, CIRCLE/CYCLE/PPRINT parameters; empty when none;
-the same text as the simulation tree tooltip), and `IsError()` (any simulation error on the node:
-gouge, collision, holder contact, plunge angle, axis travel, rapid contact, compensation, tool
-overload, turn direction — the operation's `Is…Error` properties aggregate them over all nodes).
+Each `ICamApiMcdNode` exposes (helpers of `McdNodeHelper`):
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `nodeCom.Caption()` | `string` | Caption of the node as shown in the simulation tree |
+| `nodeCom.Info()` | `string` | Per-type detail — the last point coordinates of a GOTO, CIRCLE/CYCLE/PPRINT parameters; empty when none. The same text as the simulation tree tooltip |
+| `nodeCom.IsError()` | `bool` | Any simulation error on the node: gouge, collision, holder contact, plunge angle, axis travel, rapid contact, compensation, tool overload, turn direction. The operation's `Is…Error` properties aggregate them over all nodes |
+| `nodeCom.CommandCode()` | `TCLDataCommandCode` | Code of the CLData command the node stands for: `cmdGoTo` for a linear move, `cmdCircle` for an arc, `cmdMultiGoto` and `cmdMultiArc` for their multi-axis forms, and so on; `cmdNone` for a node that is not a CLData command. Whether a move is rapid is told by the feed mode of the channel (`ICamApiMachineEvaluator.GetChannelFeed`). Values: [nc-simulation.md](nc-simulation.md#tcldatacommandcode) |
+| `nodeCom.Simulated()` | `bool` | The stock simulation, fast or smooth, has processed the node. A reset of the simulation statuses clears it — for example a recalculation of the operation, or a fuller check switched on in the simulation settings for the nodes simulated with a weaker one; after `ICamApiSimulator.ResetSimulationResults` it may stay. A structure node with no nodes inside (an empty approach or return) is simulated from the start |
+| `nodeCom.RemovedMaterial()` | `bool` | The stock simulation found that the tool removed material on this move or drilling cycle; a touch of the tool holder counts too. `false` for other nodes and before the node is simulated; a cycle that consists of moves tells it on its moves. A rapid move into the material is also a rapid error (`IsError`). Each simulation run adds the moves it finds to those found before, until the simulation statuses are reset (see `Simulated`); fast and smooth simulation may differ on short moves |
+
 The tree is walked with a depth-first iterator whose shape matches the geometry-tree iterator
 (helpers `MoveToChild()` / `MoveToSibling()` / `MoveToParent()` / `Current()` / `Reset()`),
 plus `AsEnumerable()` for a flat walk. `Current` returns `nil` when the tree is empty or the
@@ -912,14 +937,17 @@ graph and Update toolpath of one axis at a time. Obtained with
 `operationCom.GetRedundantAxesOptimizer()` (throws when the operation has no redundant axes data);
 it works on the machine of the project. The settings start as the operation keeps them for the
 current axis — the ones its last map was built with, or the window defaults when the axis has no
-map yet — and are written into the operation by `BuildMap` and `BuildGraph`.
+map yet — and are written into the operation by `BuildMap` and `BuildGraph`. Beyond the buttons of
+the window, it gives the machine pose under a point of the map
+([below](#machine-pose-at-a-length-or-a-map-point)) and the toolpath the map runs along
+([`ICamApiGeomCLData`](#icamapigeomcldata--the-toolpath-the-map-runs-along)).
 
 | Helper method | Description |
 |---|---|
 | `GetAxisCount()` | Number of axes the optimizer works on — the axis tabs of the window |
 | `GetAxisName(index)` | Name of the axis at `0..AxisCount-1`, as on its tab. Throws when the index is out of range, the operation is deleted or the project has changed |
 | `GetCurrentAxis()` | Index of the current axis — `BuildMap`, `BuildGraph` and the settings are about it. `-1` when the operation is deleted or the project has changed (the actions and map reading then fail) |
-| `SelectAxis(index)` | Make the axis current, like clicking its tab; the settings are reloaded from the operation for it |
+| `SelectAxis(index)` | Make the axis current, like clicking its tab; the settings are reloaded from the operation for it. Throws when the index is out of range |
 | `GetResolution()` / `SetResolution(v)` | Number of divisions of the axis range in the map — the Resolution field |
 | `GetStep()` / `SetStep(v)` | Map step along the toolpath, mm — the Step field. Setting it turns `StepFromToolDiameter` off |
 | `GetStepFromToolDiameter()` / `SetStepFromToolDiameter(v)` | The map step is the diameter of the operation tool; `Step` is not used |
@@ -932,18 +960,25 @@ map yet — and are written into the operation by `BuildMap` and `BuildGraph`.
 | `BuildMap()` | Build the map of the current axis — the Build map button; returns when the map is built. Throws when the operation has no toolpath or the axis has no limits |
 | `HasMap()` | The current axis has a fully built map (built by `BuildMap` or kept by the operation); a map whose building was stopped is not counted |
 | `GetMapInfo()` | `TCamApiRedundantAxesMapInfo` of the current axis; throws when the axis has no map |
-| `GetMapRow(row)` | `TCamApiRedundantAxesMapRow` at `0..RowCount-1` |
-| `GetMapZone(row, zone)` | `TCamApiRedundantAxesMapZone` at `0..ZoneCount-1` of the row |
+| `GetMapRow(row)` | `TCamApiRedundantAxesMapRow` at `0..RowCount-1`: the axis value the row starts at and the number of its restricted zones. Throws when the axis has no map, the index is out of range or the row is not built |
+| `GetMapZone(row, zone)` | `TCamApiRedundantAxesMapZone` at `0..ZoneCount-1` of the row. Throws when the axis has no map, an index is out of range or the row is not built |
+| `GetMapRange()` | `(double AxisMin, double AxisMax)` — the full range of the map axis; the rows of a cyclic map repeat every 360° within it. Throws when the axis has no map |
 | `BuildGraph()` | Build the graph of the current axis on its map — the Build graph button; the operation toolpath is reset. Throws when the axis has no map, its map is still being built, or no graph can be built on it |
-| `GetGraphPointCount()` / `GetGraphPoint(index)` | Points (`TCamApiRedundantAxesGraphPoint`) of the graph of the current axis; count is 0 when there is no graph |
+| `GetGraphPointCount()` | Number of points of the graph of the current axis; `0` when it has no graph, the operation is deleted or the project has changed |
+| `GetGraphPoint(index)` | `TCamApiRedundantAxesGraphPoint` at `0..GraphPointCount-1`. Throws when the index is out of range, the operation is deleted or the project has changed |
 | `UpdateToolpath()` | Recalculate the operation along the built graph — the Update toolpath button |
+| `GetGeomCLData()` | `ComWrapper<ICamApiGeomCLData>` — the geometric CLData the map is built on: the lengths of the map, its zones and the graph run along it. Throws when the operation has no toolpath. See [below](#icamapigeomcldata--the-toolpath-the-map-runs-along) |
+| `SetMachineStateAtLength(evaluatorCom, length)` | Put the caller's machine evaluator into the full machine pose at a length of the toolpath, the axes on their graphs; returns `TCamApiRedundantAxesZoneKind`. Throws when the operation has no toolpath or the length is out of `0..FullLength`. See [below](#machine-pose-at-a-length-or-a-map-point) |
+| `TrySetMachineStateAtLength(evaluatorCom, length, out status)` | The same; the error goes to `status` (`TResultStatus`) instead of an exception |
+| `SetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns)` | The same at a point of the map of the current axis: the current axis at `axisValue`, the other axes on their graphs; `turns` is a `TCamApiRedundantAxesTurns`. Throws when the axis has no map or the point is out of it |
+| `TrySetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns, out status)` | The same; the error goes to `status`. An `axisValue` out of `GetMapRange` gives the error and `rzkOutOfLimits` |
 
 | Record | Fields |
 |---|---|
-| `TCamApiRedundantAxesMapInfo` | `RowCount` (a row is a strip of axis values, from the lowest one up), `AxisFrom` (value the first row starts at), `AxisTo` (value the last row ends at), `Cyclic` (rows cover one turn of a rotary axis and repeat every 360° within its limits), `ToolpathLength` (mm; the zones of a row lie between 0 and it) |
+| `TCamApiRedundantAxesMapInfo` | `RowCount` (a row is a strip of axis values, from the lowest one up), `AxisFrom` (value the first row starts at), `AxisTo` (value the last row ends at), `Cyclic` (rows cover one turn of a rotary axis and repeat every 360° within its limits), `ToolpathLength` (mm; the zones of a row lie between 0 and it). For a cyclic map `AxisFrom`..`AxisTo` is that one turn — the full range of the axis is `GetMapRange` |
 | `TCamApiRedundantAxesMapRow` | `AxisValue` (where the row starts; it ends where the next row starts), `ZoneCount` (restricted zones of the row along the toolpath) |
 | `TCamApiRedundantAxesMapZone` | `Kind` (`TCamApiRedundantAxesZoneKind`), `LengthFrom`, `LengthTo` (mm along the toolpath) |
-| `TCamApiRedundantAxesGraphPoint` | `Length` (mm along the toolpath), `AxisValue` |
+| `TCamApiRedundantAxesGraphPoint` | `Length` (mm along the toolpath), `AxisValue` (the axis value at that length — the full value with its turn) |
 
 **`TCamApiRedundantAxesZoneKind`** — why a zone is restricted (the colors of the map). The graph
 may cross `rzkNone` and `rzkA4A6Limits` zones.
@@ -984,6 +1019,119 @@ for (int r = 0; r < map.RowCount; r++)
 
 optimizerCom.BuildGraph();
 optimizerCom.UpdateToolpath();
+```
+
+#### Machine pose at a length or a map point
+
+The optimizer puts **your own** machine evaluator into the full machine pose the map window shows
+under the cursor. Create the evaluator with `ICamApiMachine.CreateEvaluator` and seed it with
+`InitMachineEvaluator` of the operation (see
+[tools-machine.md](tools-machine.md#icamapimachineevaluator)); axis values you write into it with
+`SetAxisValue` are overwritten. Read the axes afterwards with the evaluator's `GetAxisValue`.
+
+**`SetMachineStateAtLength(evaluator, L)`** — the tool pose of the geometric CLData at the length
+`L` and the axes of the graphs at `L`. The turns of the robot joints are those of the toolpath along
+the graph. Error (the helper throws; `TrySetMachineStateAtLength` returns it in `status`) when the
+operation has no toolpath or `L` is out of `0..FullLength`.
+
+**`SetMachineStateAtMapPoint(evaluator, L, axisValue, turns)`** — the same at a point of the map of
+the current axis (choose it with `SelectAxis`): the current axis takes `axisValue` instead of its
+graph value, the other axes follow their graphs.
+
+- `axisValue` is the full value of the axis with its turn, as in `GetGraphPoint`. Out of
+  `GetMapRange` it is an error, and `rzkOutOfLimits` is returned. A row of a cyclic map covers one
+  turn (`AxisFrom`..`AxisTo`) and repeats every 360° within `GetMapRange`.
+- `turns` tells where the turns of the robot joints come from. It does not apply to the map axis:
+  its turn is in `axisValue`. With `ratEvaluator` the joint A1 is taken nearest to A1 of the
+  evaluator and then put in its limits by full turns, so a step across the A1 seam keeps A1 on the
+  side of the evaluator — walk in small steps to follow the seam as the map does.
+- It is also an error when the axis has no map.
+
+**`TCamApiRedundantAxesTurns`** — where `SetMachineStateAtMapPoint` takes the turns of the robot
+joints from:
+
+| Value | Meaning |
+|---|---|
+| `ratToolpath` (0) | As on the toolpath along the graph at the same length |
+| `ratEvaluator` (1) | Nearest to the axes the evaluator holds before the call |
+
+**Returned state of the pose** (`TCamApiRedundantAxesZoneKind`):
+
+| Value | Meaning |
+|---|---|
+| `rzkOutOfReach` | The machine has no solution; the axes are **not** set |
+| `rzkSingularity1` / `rzkSingularity3` / `rzkSingularity5` | Singularity of the robot axis 1 / 3 / 5 |
+| `rzkOutOfLimits` | An axis is out of its limits; the axes stay as calculated, rotary axes only get full turns |
+| `rzkA4A6Limits` | A robot axis that can turn over is near its limit, as the graph (for `SetMachineStateAtMapPoint` — the map) shows it |
+| `rzkNone` | Otherwise |
+
+> Collisions and the normal deviation are **not checked**: `rzkNone` does not mean the map has no
+> zone there — read the zones with `GetMapRow` / `GetMapZone`.
+
+```csharp
+using var optimizerCom = opCom.GetRedundantAxesOptimizer();
+optimizerCom.SelectAxis(0);
+if (!optimizerCom.HasMap())
+    optimizerCom.BuildMap();
+
+// Your own evaluator, seeded with the state of the operation
+using var machineCom = projectCom.Machine();
+using var evaluatorCom = machineCom.CreateEvaluator();
+opCom.InitMachineEvaluator(evaluatorCom);
+
+using var geomCLDataCom = optimizerCom.GetGeomCLData();
+double fullLength = geomCLDataCom.GetFullLength();
+double midLength = fullLength / 2;
+
+// Machine pose along the graphs in the middle of the toolpath
+TCamApiRedundantAxesZoneKind state = optimizerCom.SetMachineStateAtLength(evaluatorCom, midLength);
+
+// Machine pose at a point of the map: the current axis at 30 (full value with its turn),
+// the other axes on their graphs
+var (axisMin, axisMax) = optimizerCom.GetMapRange();
+double axisValue = Math.Clamp(30.0, axisMin, axisMax);
+state = optimizerCom.TrySetMachineStateAtMapPoint(evaluatorCom, midLength, axisValue,
+    TCamApiRedundantAxesTurns.ratToolpath, out var status);
+if (status.Code == TResultStatusCode.rsError)
+    Console.WriteLine(status.Description);
+else if (state != TCamApiRedundantAxesZoneKind.rzkOutOfReach)   // rzkOutOfReach: the axes are not set
+{
+    for (int i = 0; i < evaluatorCom.AxisCount(); i++)
+        Console.WriteLine($"{evaluatorCom.GetAxisInfo(i).Name} = {evaluatorCom.GetAxisValue(i)} ({state})");
+}
+
+// Walk along the map at a fixed axis value in small steps, keeping the joint turns of the previous pose
+for (double length = 0; length <= fullLength; length += 1.0)
+{
+    state = optimizerCom.SetMachineStateAtMapPoint(evaluatorCom, length, axisValue,
+        TCamApiRedundantAxesTurns.ratEvaluator);
+    // read the axes of the pose here
+}
+```
+
+#### ICamApiGeomCLData — the toolpath the map runs along
+
+The geometric CLData of the operation — its toolpath before it is turned into machine moves.
+Obtained with `optimizerCom.GetGeomCLData()`. It is a **snapshot taken at the call**: after the
+operation is recalculated, get it again. Lengths run in mm from the start of the toolpath; poses are
+in the global coordinate system.
+
+| Helper method (`GeomCLDataHelper`) | Returns | Description |
+|---|---|---|
+| `GetFullLength()` | `double` | Length of the toolpath, mm (IDL property `FullLength`) |
+| `GetPose(length)` | `TST3DMatrix` | Tool pose at the length: the origin (`vT`) is the tool tip, Z (`vZ`) is the tool axis, X (`vX`) is the lead direction of a 6-axis toolpath or the tangent otherwise. A length out of `0..FullLength` is taken at the nearest end |
+| `FindNearestLength(point, direction)` | `(double Length, double Distance)` | Length of the toolpath point nearest to `point` (`TST3DPoint`), and the distance to it, mm. When the toolpath passes the point more than once, the pass whose direction of motion is closest to `direction` is taken; with a zero `direction`, the first pass. IDL: `FindNearestLength(Point, Direction, out Distance)` returns the length |
+
+```csharp
+using var geomCLDataCom = optimizerCom.GetGeomCLData();
+TST3DMatrix pose = geomCLDataCom.GetPose(geomCLDataCom.GetFullLength() / 2);   // pose.vT = tool tip
+
+// Length of the toolpath nearest to a point; zero direction = the first pass
+var (nearestLength, distance) = geomCLDataCom.FindNearestLength(
+    new TST3DPoint { X = 10, Y = 20, Z = 5 }, new TST3DPoint());
+
+// The machine there, with the evaluator from the snippet above
+var nearestState = optimizerCom.SetMachineStateAtLength(evaluatorCom, nearestLength);
 ```
 
 ### Operation events
@@ -1195,6 +1343,14 @@ using var partCom = listCom.Part(index: 0);
 | `partCom.SetExternalID(value)` | W | Set the external ID |
 | `partCom.PrototypePartIndex()` | R | Index of the original part if this is a copy; `-1` otherwise |
 | `partCom.IsPartCopy()` | R | Whether this part is a copy of another part |
+| `partCom.WorkpieceMaterialID()` | R | Identifier of the workpiece material of the part in the cutting conditions library — the material the user sets for the part in the setup or in the cutting conditions calculator; `0` when no material is set. See the note below |
+
+**`WorkpieceMaterialID`.** Name, hardness and ISO group of the material come from the library of the
+feeds and speeds calculator (`"Extension.Helper.ToolCutting"`, see
+[tools-machine.md](tools-machine.md#feeds-and-speeds-calculator)) by this identifier. The identifier is
+the one stored in the project, and the library may not list it: a material of a user library
+(identifiers from 1000000) is listed only while its library is selected
+(`ICAMAPI_ToolCuttingLibLocalServer.SelectedLib`), and a material of another installation may be missing.
 
 ### Code example
 
@@ -1349,7 +1505,7 @@ using var snapshotListCom = projectCom.Snapshots();
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `snapshotCom.CreationTime()` | `_FILETIME` | Windows `FILETIME` of creation |
+| `snapshotCom.CreationTime()` | `_FILETIME` | Windows `FILETIME` of creation (the helper returns `FILETIME` when built with the generated COM interop, `USE_GEN_COM_INTEROP`) |
 | `snapshotCom.IsAuto()` | `bool` | `true` = created automatically by the system; `false` = manually by user |
 
 ### IListCamApiSnapshot members (direct access)

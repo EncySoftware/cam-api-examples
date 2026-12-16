@@ -439,7 +439,7 @@ Helpers: `CSGeometryEntityHelper.Matrix`, `FaceGeometryEntityHelper.Face`, `Curv
 
 #### ICamApiPmiGeometryEntity (etPmi)
 
-A PMI annotation or a thread of an imported model: cast the entity to `ICamApiPmiGeometryEntity`. PMI has its own documentation page: [pmi.md](pmi.md).
+A PMI annotation or a thread of an imported model: cast the entity to `ICamApiPmiGeometryEntity` — helper `entityCom.AsPmiGeometryEntity()` (`PmiGeometryEntityHelper`, a null wrapper for an entity of another type). PMI has its own documentation page: [pmi.md](pmi.md).
 
 #### ICamApiImportedGeometryEntity (imported folder metadata)
 
@@ -525,7 +525,7 @@ if (faceCom.IsCylindricalHole(0.01,
 
 `SurfaceKind` classifies the face's underlying surface. The `Get*` methods then extract the analytic parameters for the matching kind (they return `false` when the face is not of that kind).
 
-`TCamApiSurfaceKind` values: `skOther`, `skPlanar`, `skCylindrical`, `skConical`, `skSpherical`, `skToroidal`.
+`TCamApiSurfaceKind` values: `skOther` = 0, `skPlanar` = 1, `skCylindrical` = 2, `skConical` = 3, `skSpherical` = 4, `skToroidal` = 5.
 
 ```csharp
 switch (faceCom.SurfaceKind())
@@ -679,7 +679,7 @@ It is a singleton extension — resolve it via `EdgeAnalyzerHelper.GetSingleton(
 |---|---|---|
 | `ICamApiEdgeAnalyzer` | `CreateFaceList()` | Create an empty `ICamApiFaceListBuilder` |
 | | `Build(faces, tolerance, out status)` | Analyze the face set → `ICamApiEdgeFaceInfoList` |
-| `ICamApiFaceListBuilder` | `AddFace(face)` / `AddRange(faces)` | Accumulate faces (`AddFace` surfaces failures via `TResultStatus`; the older `Add(face)` is obsolete) |
+| `ICamApiFaceListBuilder` | `AddFace(face)` / `AddRange(faces)` | Accumulate faces. `AddFace` reports a failure (e.g. a nil face) in its `out TResultStatus`; the raw `Add(face)` has no status and fails with an opaque exception, so its helper is marked `[Obsolete]` |
 | | `Build()` | Immutable `ICamApiFaceList` snapshot |
 | | `Count`, `Face[i]`, `GetMesh(...)` | The builder is itself an `ICamApiFaceList` (it derives from it) |
 | `ICamApiEdgeFaceInfoList` | `Count`, `Item[i]` | Per-edge results |
@@ -920,7 +920,7 @@ No helper — read it through `Invoke`. Also returned by `ICamApiLoop.GetNurbsFo
 
 ### ICamApiCurve5D
 
-An optional interface, also implemented by curve objects, that exposes 5-axis tool-axis information.
+An optional interface, also implemented by curve objects, that exposes 5-axis tool-axis information. It is also the type of `ICamApiCurve5DModelItem.Curve` (model former items).
 
 ```csharp
 using var curve5DCom = curveCom.AsInstanceOf<ICamApiCurve5D>();
@@ -931,6 +931,16 @@ if (curve5DCom != null)
 ```
 
 Helper class: `Curve5DHelper` — besides `Get_Point5D(t)` it repeats every `CurveHelper` method on a `ComWrapper<ICamApiCurve5D>` (they cast to `ICamApiCurve` and throw `InvalidOperationException` if the object is not one).
+
+### ICamApiAbstractCurveReceiver
+
+The callback a curve is read into — implemented by your code and passed to `ICamApiCurve.SavePartToReceiver`, `ICamApiSurfaceCurve.SaveToReceiver` or `ICMAPITurnGeneratrixExtractor.Receiver`. No helper: it is your own class.
+
+| Method | Description |
+|---|---|
+| `StartCurve3D(p)` | The first point of a spatial curve |
+| `CutTo3D(p)` | Adds a line segment to the spatial curve, ending at `p` |
+| `StopCurve(isClosed)` | Completes the construction of the curve |
 
 ### ICamApiCurveArcsReceiver
 
@@ -1068,7 +1078,7 @@ using var importedCom = importerCom.ImportFileAsNode(filePath, "SubFolder", fals
 
 ### DXF as a SCAD drawing
 
-`ImportDxfAsDrawing` imports a DXF file as a new SCAD drawing, the same way the Import button of the geometry panel does: dimensions, annotations, hatches, texts, blocks and the sheet frame stay in the drawing, lines are joined into contours, and only the main part line goes to machining. The drawing goes into the target folder (null means the model root) and is named after the file, with a number when the name is taken. File units are converted to the project's units. No dialogs; the active node, the selection and the active drawing stay. It returns the drawing node — `AsScadModel` gives its SCAD model ([SCAD drawings](#scad-drawings)).
+`ImportDxfAsDrawing` imports a DXF file as a new SCAD drawing, the same way the Import button of the geometry panel does: dimensions, annotations, hatches, texts, blocks and the sheet frame stay in the drawing, lines are joined into contours, and only the main part line goes to machining, each line and arc of a contour as a curve of its own. The drawing goes into the target folder (null means the model root) and is named after the file, with a number when the name is taken. File units are converted to the project's units. No dialogs; the active node, the selection and the active drawing stay. It returns the drawing node — `AsScadModel` gives its SCAD model ([SCAD drawings](#scad-drawings)).
 
 Error, nothing created, when the file is missing or has no geometry SCAD can import, SCAD is not loaded, the license has no DXF import, or the target folder is not a folder of this model or lies inside a CAD model or a drawing.
 

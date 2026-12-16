@@ -9,7 +9,7 @@ All .NET examples use the `ComWrapper<T>` pattern and the extension methods from
 `CAMAPI.DotnetHelper`. Raw IDL access is shown as secondary "direct access" notes.
 
 **Namespace:** `CAMAPI.FeatureFinder`
-**Helpers:** `FeatureFinderHelper`, `FeatureListHelper`, `FeatureHelper`, `FeatureSubtypesHelper` (`CAMAPI.DotnetHelper`); the accessor `FeatureFinder()` is in `ProjectHelper`
+**Helpers:** `FeatureFinderHelper`, `FeatureListHelper`, `FeatureHelper`, `FeatureSubtypesHelper` (`CAMAPI.DotnetHelper`); the accessor `FeatureFinder()` is in `ProjectHelper`; the casts of the drawing types `As25DFeature()` / `As25DPart()` are in `Feature25DHelper` (`CAMAPI.DotnetHelper.Feature25D`)
 **Over IPC:** [`../ipc/feature-finder.md`](../ipc/feature-finder.md)
 **Examples:** [`UI/FeatureFinderViewerNet`](../../UI/FeatureFinderViewerNet/project/main/Services/FeatureScanService.cs), [`UI/SelectedFeaturesViewerNet`](../../UI/SelectedFeaturesViewerNet/project/main/SelectedFeaturesWindow.xaml.cs)
 
@@ -129,7 +129,7 @@ All list helpers return a `ComWrapper<ICamApiFeatureList>` (dispose it with `usi
 | `finderCom.GetFeatures(includeDeleted = false)` | Features of the **current part setup** |
 | `finderCom.GetAllFeatures(includeDeleted = false)` | Features across **all setups** of the model |
 | `finderCom.GetSelectedFeatures()` | Only the features currently selected in the UI |
-| `finderCom.GetFeatureById(id)` | `ComWrapper<ICamApiFeature>` of one feature by its unique id; when there is no such feature the wrapper is empty — check `IsNull` |
+| `finderCom.GetFeatureById(id)` | One feature by its unique id; the helper is declared as returning `ComWrapper<ICamApiFeature>?`. When there is no such feature the wrapper is empty — check `IsNull` |
 | `finderCom.GetFeaturesForNode(nodeName, useRefMatrix = false, refMatrix = default)` | Recognize features for one geometry tree node, addressed by its full name (`ICAMAPIGeometryTreeNode.FullName`); `useRefMatrix = true` applies `refMatrix` (`TST3DMatrix`) to disambiguate the orientation |
 | `finderCom.GetFeaturesForSelected()` | Recognize candidate features over every selected geometry tree node, deduplicated; an empty list when nothing is selected |
 | `finderCom.GetFeaturesByType(featureType)` | **All** features of one `TCamApiFeatureType` across the whole model — see below |

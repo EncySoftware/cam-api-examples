@@ -14,25 +14,31 @@ This document covers the in-process (same-DLL) Application API used by extension
 3. [ICamApiApplicationSingleton — getting the app from a Global extension](#icamapiapplicationsingleton)
 4. [Plugin hotkeys — global keyboard shortcuts](#plugin-hotkeys)
 5. [Themes — the palette, the theme list, switching the theme](#themes)
-6. [ICamApiNotificationManager — notifications](#icamapinotificationmanager)
-7. [ICamApiUserAccount / ICamApiLicenseInfo — account and license](#icamapiuseraccount--icamapilicenseinfo)
-8. [ICamApiSmartHintManager — hints for the parameters of an extension](#icamapismarthintmanager)
-9. [ICamApiPaths / ICamApiConstants — system paths and constants](#icamapipaths--icamapiconstants)
-10. [ICamApiUtilityManager — utilities](#icamapiutilitymanager)
-11. [TResultStatus / TResultStatusCode — error handling](#tresultstatus--tresultstatuscode)
-12. [ICamApiEventHandler — event registration pattern](#icamapieventhandler)
-13. [IListString, IListInteger, IDictionaryStringString — collections](#iliststring-ilistinteger-idictionarystringstring)
-14. [ICAMAPIFilesInStreamStorage — file-in-stream storage](#icamapifilesinstreamstorage)
-15. [TLogEventType / LogItem — logging](#tlogeventtype--logitem)
-16. [ICamApiMacroManager](#icamapimacromanager)
-17. [IExtensionManager — getting the extension manager](#iextensionmanager)
-18. [Complete example: Utility entry point](#complete-example-utility-entry-point)
+6. [Mouse navigation presets — the buttons that rotate, move and zoom the view](#mouse-navigation-presets)
+7. [Recent projects — the projects the Open menu lists](#recent-projects)
+8. [ICamApiNotificationManager — notifications](#icamapinotificationmanager)
+9. [ICamApiUserAccount / ICamApiLicenseInfo — account and license](#icamapiuseraccount--icamapilicenseinfo)
+10. [ICamApiSmartHintManager — hints for the parameters of an extension](#icamapismarthintmanager)
+11. [ICamApiPaths / ICamApiConstants — system paths and constants](#icamapipaths--icamapiconstants)
+12. [ICamApiUtilityManager — utilities](#icamapiutilitymanager)
+13. [TResultStatus / TResultStatusCode — error handling](#tresultstatus--tresultstatuscode)
+14. [ICamApiEventHandler — event registration pattern](#icamapieventhandler)
+15. [IListString, IListInteger, IDictionaryStringString — collections](#iliststring-ilistinteger-idictionarystringstring)
+16. [ICAMAPIFilesInStreamStorage — file-in-stream storage](#icamapifilesinstreamstorage)
+17. [TLogEventType / LogItem — logging](#tlogeventtype--logitem)
+18. [ICamApiMacroManager](#icamapimacromanager)
+19. [IExtensionManager — getting the extension manager](#iextensionmanager)
+20. [Complete example: Utility entry point](#complete-example-utility-entry-point)
 
 ---
 
 ## ICamApiApplication
 
 `ICamApiApplication` is the central object representing a running ENCY CAM instance. An extension receives it through the `CamApplication` property of the context of its entry point (`IExtensionUtilityContext` in `IExtensionUtility.Run`; the contexts of the other entry points are in [entry-points.md](entry-points.md) and [Extension Entry Points](../general/extension-entry-points.md)), or retrieves it from [`ICamApiApplicationSingleton`](#icamapiapplicationsingleton).
+
+`CAMAPI.Application` also declares the role interfaces of several extension kinds — `IExtensionUtility`,
+`IExtensionUtilityRunner`, `IExtensionMacroBuilder`, `IExtensionModelFormerItems`, `IExtensionMainTab` and their
+contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 
 ### Properties
 
@@ -90,6 +96,8 @@ This document covers the in-process (same-DLL) Application API used by extension
 | `GetNewProjectUnits(out ResultStatus) → TSTSystemUnits` | System of units new projects are created in, the one the settings show |
 | `SetNewProjectUnits(Units, out ResultStatus)` | Chooses the units of new projects the way the settings do — see [Units of new projects](#units-of-new-projects) |
 | `GetMachineKitManager(out ResultStatus) → ICamApiMachineKitManager*` | Opens and creates standalone `.mKit` file sessions — see [machine-kit.md](machine-kit.md) |
+| `GetMouseNavigationPresetManager(out ResultStatus) → ICamApiMouseNavigationPresetManager*` | Mouse navigation presets of the view and the active one — see [Mouse navigation presets](#mouse-navigation-presets). `rsError` and `null` when the application has no main window |
+| `GetRecentProjectManager(out ResultStatus) → ICamApiRecentProjectManager*` | Recent projects as the Open menu lists them — see [Recent projects](#recent-projects). One object for the application. `rsError` and `null` when ENCY fails to give the manager |
 | `GetPrime(out ResultStatus) → IUnknown*` | The prime window that holds the tab of this application — see [GetPrime](#getprime) |
 | `GetScadUi(out ResultStatus) → IScadApiUi*` | SCAD UI services for the application. Each call resolves the active project; drawing IDs must be reacquired after reload. Call synchronously on the application main thread |
 
@@ -150,11 +158,10 @@ An identifier can be passed to `ICamApiApplicationMainForm.ShowToolWindow` to sh
 number of decimal digits takes the default of the system, and ENCY saves the choice for the next
 start at once. The open project switches along only while it is a new project nobody has saved or
 changed: its machine is reloaded in the new units, and the project stays new and unchanged, as if
-created in them.
+created in them. A saved or changed project keeps its units, as with the settings: ENCY does not
+convert an open project.
 
-- `rsError` when the open project has been saved or changed and its units are other: ENCY does not
-  convert an open project, and the units of new projects then change only in the settings.
-- `rsError` also when the settings file could not be written: the units are switched for this run.
+`rsError` only when the settings file could not be written: the units are switched for this run.
 
 Helpers: `appCom.GetNewProjectUnits()` and `appCom.SetNewProjectUnits(units)` (`TSTSystemUnits` of
 `STTypes`); both throw on `rsError`.
@@ -212,7 +219,7 @@ The `ApplicationHelper` static class (namespace `CAMAPI.DotnetHelper`) provides 
 | `MachiningToolsManager()`, `MachinesLibrary()`, `PLMManager()`, `AttributesManager()`, `MacroManager()`, `UserTechOperationList()`, `Paths()`, `Constants()`, `MaterialRegistry()`, `UserAccount()`, `LicenseInfo()` | the properties of the same names |
 | `Theme()`, `HotkeyManager()` | `Theme`, `HotkeyManager`; return `null` in headless / kernel-only builds |
 | `LastActionIdleSeconds()`, `IsFirstRun()`, `PreviousVersion()`, `Version()` | the properties of the same names |
-| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()` | the methods of the same names |
+| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()`, `GetRecentProjectManager()` | the methods of the same names |
 | `OpenProject(fileName, addToReOpen)`, `SaveCurrentProject(fileName)`, `ExportCurrentProject(targetFileName, overwrite)`, `CreateNewProject()`, `OpenProjectFromPLM(plmItemId, connectionId)`, `SetActiveProjectMachine(machineInfoCom)` | the methods of the same names |
 | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "")`, `ImportToolsFromFile(fileNames, operationID = "")` | return `IReadOnlyList<string>` |
 | `SetTheme(themeIndex)`, `GetNewProjectUnits()`, `SetNewProjectUnits(units)`, `AskCamAgent(message, interruptOnError, timeoutMs = 0)` | the methods of the same names |
@@ -642,6 +649,143 @@ Every slot is a 32-bit `$00BBGGRR` value (Delphi `TColor`).
 | `ckColorInspectorHover` (39) | Row of a property grid under the cursor |
 | `ckColorInspectorSelected` (40) | Selected row of a property grid |
 | `ckColorScrollTrack` (41) | Track of a scroll bar |
+
+---
+
+## Mouse navigation presets
+
+The presets of mouse navigation the settings offer — which mouse buttons and keys select, rotate, move
+and zoom the 3D view — and the active one. The manager comes from
+`appCom.GetMouseNavigationPresetManager()`, which throws (`rsError` from the raw call) when the
+application has no main window. Helpers: `MouseNavigationPresetManagerHelper`,
+`MouseNavigationPresetListHelper`, `MouseNavigationPresetInfoHelper`,
+`MouseNavigationBindingListHelper`, `MouseNavigationBindingHelper`. There is no IPC mirror.
+
+### ICamApiMouseNavigationPresetManager
+
+| Method | Helper | Description |
+|---|---|---|
+| `GetPresets(out ResultStatus) → ICamApiMouseNavigationPresetList*` | `GetPresets()` | Presets the user can choose in the settings, in the order of their indexes |
+| `GetActivePreset(out ResultStatus) → integer` | `GetActivePreset()` | Index of the preset whose buttons the view takes, as the settings show it: the one chosen with OK of the settings or by `SetActivePreset` while the view has its buttons, otherwise the first preset with the buttons of the view (after Apply of the settings without OK). When no preset has the buttons of the view (Custom is being edited in the settings), Custom, though its bindings then differ from the view |
+| `SetActivePreset(Index, out ResultStatus)` | `SetActivePreset(index)` (throws) / `TrySetActivePreset(index, out status)` | Chooses the preset the way OK of the settings does: the view takes its buttons at once, and ENCY keeps the choice for the next start. `rsError`, and nothing changes, when `GetPresets` has no preset with this index |
+
+### ICamApiMouseNavigationPresetList / ICamApiMouseNavigationPresetInfo
+
+| Interface | Member | Helper | Description |
+|---|---|---|---|
+| `ICamApiMouseNavigationPresetList` | `Count` | `Count()` | Number of presets |
+| | `Item[Index]` → `ICamApiMouseNavigationPresetInfo*` | `Item(index)` | Preset by its index from 0, the same as `ICamApiMouseNavigationPresetInfo.Index` |
+| | — | `EnumeratePresets()` | Iterates all presets; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
+| `ICamApiMouseNavigationPresetInfo` | `Index` | `Index()` | The value `SetActivePreset` takes |
+| | `Name` | `Name()` | Name that does not depend on the language: `"Default"`, `"Alibre"`, `"Rhinoceros"`, `"SolidWorks"`, `"SpaceClaim"`, `"WorkNC"`, `"Custom"`, `"Fusion"`, `"NX"`, `"Mastercam"`, `"Inventor"` |
+| | `Caption` | `Caption()` | Name of the preset in the language of the application, as the settings show it |
+| | `InvertedMouseWheel` | `InvertedMouseWheel()` | The preset turns the direction of the mouse wheel zoom |
+| | `Bindings` → `ICamApiMouseNavigationBindingList*` | `Bindings()` | Mouse buttons and keys of the preset. Custom has the ones the user set in the settings |
+
+### ICamApiMouseNavigationBindingList / ICamApiMouseNavigationBinding
+
+A binding is the mouse buttons and keys that start one action on the view. A binding without a mouse
+button takes any of them. The mouse wheel always zooms and is not listed.
+
+| Interface | Member | Helper | Description |
+|---|---|---|---|
+| `ICamApiMouseNavigationBindingList` | `Count` | `Count()` | Number of bindings |
+| | `Item[Index]` → `ICamApiMouseNavigationBinding*` | `Item(index)` | Binding by its index from 0 |
+| | — | `EnumerateBindings()` | Iterates all bindings; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
+| `ICamApiMouseNavigationBinding` | `Action` | `Action()` | `TCamApiMouseNavigationAction` the binding starts |
+| | `LeftButton` / `MiddleButton` / `RightButton` | `LeftButton()` / `MiddleButton()` / `RightButton()` | The button is held; `MiddleButton` is the middle button or the wheel |
+| | `Shift` / `Ctrl` / `Alt` | `Shift()` / `Ctrl()` / `Alt()` | The key is held |
+| | `Key` | `Key()` | Letter key that is held, such as `"X"`; empty when the binding takes no letter key |
+| | `WhileRotating` | `WhileRotating()` | The binding works only while the view is being rotated: holding the key turns the rotation around an axis |
+
+### TCamApiMouseNavigationAction
+
+| Value | Action on the view |
+|---|---|
+| `mnaSelect` (0) | Select objects |
+| `mnaRotate` (1) | Rotate the view freely |
+| `mnaRotateAroundX` (2) | Rotate the view around the X axis of the model |
+| `mnaRotateAroundY` (3) | Rotate the view around the Y axis of the model |
+| `mnaRotateAroundZ` (4) | Rotate the view around the Z axis of the model |
+| `mnaRotateAroundScreenX` (5) | Rotate the view around the horizontal axis of the screen |
+| `mnaRotateAroundScreenY` (6) | Rotate the view around the vertical axis of the screen |
+| `mnaRotateAroundScreenZ` (7) | Rotate the view around the axis looking out of the screen |
+| `mnaPan` (8) | Move the view |
+| `mnaZoom` (9) | Zoom the view by dragging the mouse |
+| `mnaZoomWindow` (10) | Zoom to the rectangle drawn by the mouse |
+
+```csharp
+using var navigationCom = appCom.GetMouseNavigationPresetManager();   // throws without a main window
+int activeIndex = navigationCom.GetActivePreset();
+
+using var presetsCom = navigationCom.GetPresets();
+foreach (var presetCom in presetsCom.EnumeratePresets())
+{
+    if (presetCom.Name() != "SolidWorks")
+        continue;
+
+    using var bindingsCom = presetCom.Bindings();
+    foreach (var bindingCom in bindingsCom.EnumerateBindings())
+        Console.WriteLine($"{bindingCom.Action()}: right button {bindingCom.RightButton()}, key '{bindingCom.Key()}'");
+
+    if (presetCom.Index() != activeIndex)
+        navigationCom.SetActivePreset(presetCom.Index());   // throws on rsError
+    break;
+}
+```
+
+---
+
+## Recent projects
+
+The recent projects as the Open menu of ENCY lists them, the latest first. The manager is one object
+for the application: `appCom.GetRecentProjectManager()`, which throws (`rsError` from the raw call)
+when ENCY fails to give the manager. Helpers: `RecentProjectManagerHelper`,
+`RecentProjectListHelper`, `RecentProjectInfoHelper`. Over IPC the mirrors are described in
+[../ipc/application.md](../ipc/application.md#recent-projects).
+
+### ICamApiRecentProjectManager
+
+| Method | Helper | Description |
+|---|---|---|
+| `GetProjects(out ResultStatus) → ICamApiRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamApiApplication.OpenProject` with `AddToReOpen` puts the project it opens on top |
+
+### ICamApiRecentProjectList / ICamApiRecentProjectInfo
+
+| Interface | Member | Helper | Description |
+|---|---|---|---|
+| `ICamApiRecentProjectList` | `Count` | `Count()` | Number of projects |
+| | `Item[Index]` → `ICamApiRecentProjectInfo*` | `Item(index)` | Project by its index from 0, the latest first; `null` (an `IsNull` wrapper) for an index outside the list |
+| | — | `EnumerateProjects()` | Iterates the projects, the latest first; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
+| `ICamApiRecentProjectInfo` | `FileName` | `FileName()` | File the Open menu opens for the project, the value `ICamApiApplication.OpenProject` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
+| | `ProjectId` | `ProjectId()` | Identifier of the project, the same as `ICamApiProject.Id` ([project.md](project.md#icamapiproject)); empty when the list does not keep it |
+| | `Location` | `Location()` | Where the project lies — `TCamApiRecentProjectLocation` |
+| | `SourceFileName` | `SourceFileName()` | File the project comes from, as the Open menu shows it, the same as `ICamApiProject.FilePath` of the opened project: the file on the external source for `rplExternalSource`, the same as `FileName` otherwise |
+
+### TCamApiRecentProjectLocation
+
+| Value | Where the project lies |
+|---|---|
+| `rplLocal` (0) | A file on a disk of the computer |
+| `rplExternalSource` (1) | A file on an external source (network path, removable drive, cloud folder such as OneDrive or Dropbox): ENCY works with its copy in the temporary folder and saves it back to the source |
+| `rplCloud` (2) | A project of the cloud storage of ENCY: ENCY works with its copy in the temporary folder |
+
+```csharp
+using var recentCom = appCom.GetRecentProjectManager();   // throws on rsError
+string latestFile = "";
+using (var projectsCom = recentCom.GetProjects())          // a new snapshot each call, the latest first
+{
+    foreach (var projectCom in projectsCom.EnumerateProjects())
+        Console.WriteLine($"{projectCom.SourceFileName()} ({projectCom.Location()})");
+
+    using var latestCom = projectsCom.Item(0);             // IsNull when the list is empty
+    if (!latestCom.IsNull)
+        latestFile = latestCom.FileName();                 // FileName, not SourceFileName, is what OpenProject takes
+}
+
+if (latestFile != "")
+    appCom.OpenProject(latestFile, addToReOpen: true);    // puts the project on top of the list
+```
 
 ---
 
@@ -1493,7 +1637,7 @@ for (int i = 0; i < fields.GetCount(); i++)
 ```csharp
 var boxFields = schema.GetClassItemCommand(
     TMacroCommandType.mctSetWorkpiecePrimitive, "TBoxLinkItem");
-// discriminators: "TBoxLinkItem", "TCylLinkItem", "TStockLinkItem", "TAutoLinkItem"
+// the discriminator is the class name of the item, e.g. "TBoxLinkItem", "TStockLinkItem", "TAutoLinkItem"
 ```
 
 The documented set is filled incrementally; command types / discriminators without a documented schema return an empty list (`GetCount() == 0`).

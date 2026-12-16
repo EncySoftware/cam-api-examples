@@ -399,7 +399,7 @@ foreach (var magazineCom in machineToolsCom.Magazines())
 }
 ```
 
-**Full working example:** [`ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs`](../../ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs)
+**Full working example:** [`ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs`](../../ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs) — an item of the operation popup menu that finds tools D10 in the machine kit and the enabled libraries with `FindTools`, reports `LibraryPath`, `ComponentOverhang()` and every `ComponentParameters()` key with its `ComponentParameter(key)`, installs the first mill for the operation with `InstallTool(millCom, allowUnknownAdapter: true)` and reports `ToolNodeID` before and after.
 
 > **Direct access (IDL):** `ICamApiComponentsFramework`, `ICamApiComponentLibraryManager`, `ICamApiComponentLibraryInfo`, `ICamApiComponentLibrary`, `ICamApiToolComponentList`, `ICamApiToolComponent`, `ICamApiMachineTools`, `ICamApiToolMagazine`, `ICamApiMachineToolNode`, `ICamApiGTCImportResult`, `ICamApiTechOperationWithToolAssembly` in `CAMAPI.ToolAssemblies`. All their methods except `ICamApiGTCImportResult.GetInstallErrors` (properties aside) have an `out TResultStatus` parameter that must be checked without the helper.
 
@@ -433,6 +433,8 @@ Rows of a kind are read through the interface of the kind; only thread libraries
 **Wrapper lifetime.** `EnumerateLibraries` and `EnumerateThreads` dispose each wrapper on the next step of the enumeration: use it inside the loop; a wrapper kept after it (`ToList()`) holds a released object.
 
 ### ICamApiThread
+
+One row of the table of a thread library, read when the threads of the library were requested.
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -518,7 +520,9 @@ Calls on a window that is already closed throw.
 | | `OnToolParamsApply(string WorkpieceMat, int WorkpieceMatInd, double Diameter, double OverallLength, string ToolMatTypeCode, string ConstructionCode, int Flutes, string CutMethodCode)` | The tool parameters the user applies |
 | `ICAMAPI_WorkpieceMaterialDialogOnApply` | `OnApply(int MaterialIndex)` | The material chosen in the window of workpiece materials |
 
-`TFeedSpeedTypes`: `tfstSpindleSpeed` · `tfstCuttingSpeed` · `tfstFeedrate` · `tfstFeedPerRev` · `tfstFeedPerTooth`.
+`TFeedSpeedTypes`: `tfstSpindleSpeed` (0) · `tfstCuttingSpeed` (1) · `tfstFeedrate` (2) · `tfstFeedPerRev` (3) · `tfstFeedPerTooth` (4).
+
+`ICAMAPI_WorkpieceMaterialDialog` (R/W `ToolCuttingLibLocalServer`, R/W `OnApply`) is declared in `CAMAPI.CuttingControlInt` as well; no member of these libraries returns it — the window of workpiece materials is shown with `ShowWorkpieceMaterialWindow`.
 
 ```csharp
 using var calculatorCom = ToolCuttingControlHelper.GetSingleton();
@@ -540,7 +544,7 @@ class FeedSpeedReceiver : ICAMAPI_ToolCuttingDialogOnApply
 
 ### ICAMAPI_ToolCuttingLibLocalServer — the calculator library
 
-**Lists are indexed from 1, and the calculation takes the IDs of the items, not their indices.** Note that the helper names differ from the raw ones (`GetCutMethodId` wraps `GetCutMethodsID`, `GetWorkpieceMaterialId` wraps `GetWorkpieceMaterialID`).
+**Lists are indexed from 1, and the calculation takes the IDs of the items, not their indices.** Note that some helper names differ from the raw ones: `GetWorkpieceMaterialId` wraps `GetWorkpieceMaterialID`, `GetToolMaterialId` wraps `GetToolMaterialID`, `GetCutMethodId` wraps `GetCutMethodsID`, `GetCutMethodName` wraps `GetCutMethodsName`.
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -599,7 +603,7 @@ if (libraryCom.GetMillFeedSpeed(cutMethodId, workpieceMaterialId, toolMaterialId
 | Cut methods | `UpdateCutMethodsCategories()`, `CutMethodsCategoryCount()`, `GetCutMethodsCategoryID(ind)`, `GetCutMethodsCategoryName(ind)`, `UpdateCutMethods()`, `GetCategoryNameOfCutMethod(CutMethodInd)`, `GetCutMethods()` (`ICAMAPI_CutMethodsInfoArray`) |
 | Machining data | `UpdateMillMachiningDatas()`, `MillMachiningDatasCount()`, `GetMillMachiningDataValues(ind, out ID, out CutMethod, out WorkMaterial, out GradeGUID, out Coolant, out Diameter, out Length, out Construction, out Depth, out Step, out Speed, out Feed)` |
 
-`TMatISOGroupTypes`: `tmigAll` · `tmigP` · `tmigM` · `tmigK` · `tmigN` · `tmigS` · `tmigH` · `tmigO`.
+`TMatISOGroupTypes`: `tmigAll` (0) · `tmigP` (1) · `tmigM` (2) · `tmigK` (3) · `tmigN` (4) · `tmigS` (5) · `tmigH` (6) · `tmigO` (7).
 
 Data holders of `CAMAPI.CuttingLibraryInt`: `ICAMAPI_LibInfo` (`Name`, `Path`, `ID`, `Ind`, `isLibDefault`), `ICAMAPI_ToolMaterialInfo` (`ID`, `CategoryID`, `Code`, `Name`), `ICAMAPI_CutMethodsInfo` (`ID`, `CategoryID`, `Name`); their array interfaces `ICAMAPI_LibInfoArray`, `ICAMAPI_ToolMaterialInfoArray`, `ICAMAPI_CutMethodsInfoArray` have `Count`, default indexed `Value[i]`, `Clear()` and `Add(item)`.
 
@@ -675,15 +679,18 @@ Console.WriteLine($"Spindle X: {spindleX}");
 ```csharp
 xmlPropCom.SetFlt("MachineDimensions.TableCenter.X", 1000);
 xmlPropCom.SetFlt("MachineDimensions.TableCenter.Y", 0);
+
+projectCom.LoadMachineFromXmlProp();   // apply the edits to the machine of the project
 ```
 
 The property paths come from the machine schema; the ones above belong to the robot cell of the example below.
+`ICamApiProject.LoadMachineFromXmlProp` is the apply step that must follow edits made through `XMLProp`.
 
 **Structural edits — switching optional nodes off:**
 
-Simple dimension edits take effect immediately. Structural edits — enabling or disabling an
-optional machine node such as a turn table or a tail stock — change what the machine *consists
-of*, so the machine has to be rebuilt from the edited XML afterwards:
+Structural edits — enabling or disabling an optional machine node such as a turn table or a
+tail stock — change what the machine *consists of*; the same call rebuilds the machine from the
+edited XML:
 
 ```csharp
 using var machineCom = activeProjectCom.Machine();
@@ -737,7 +744,7 @@ for (int i = 0; i < tcCount; i++)
 **Namespace:** `CAMAPI.Machine`
 **Helper:** `MachineEvaluatorHelper`
 
-Machine evaluator: stores the state of the machine and solves kinematic problems — forward/inverse kinematics, axis values, robot configuration, TCPM, and the live feed/spindle state of a simulation.
+Machine evaluator: stores the state of the machine and solves kinematic problems — forward/inverse kinematics, axis values, robot configuration, TCPM, and the live feed, spindle and coolant state of a simulation.
 
 ### Where an evaluator comes from
 
@@ -747,6 +754,8 @@ Machine evaluator: stores the state of the machine and solves kinematic problems
 | `ICamApiMcdChannel.MachineEvaluator` | `channelCom.MachineEvaluator()` | Live evaluator at the simulation cursor of a channel ([nc-simulation.md](nc-simulation.md)). Reflects the state of the last simulated frame — read it on a paused or stepped cursor, not while the simulation is running. Its mutating methods (`SetNextPos`, `CalcNextPos*`, `TCPMEnabled`) act on the live simulation machine state |
 | `ICamApiApplicationMainForm.GlobalMachineEvaluator` | `mainFormCom.GlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Null wrapper when the project has no machine to show. `GetCurrentWorkpieceCSWorldMatrix()` of it places the scene (the geometry model) in the machine |
 | `ICamApiMachineCLDReceiver.MachineEvaluator` | `receiverCom.MachineEvaluator()` | The evaluator of a solver that produces machine CLData; valid for the duration of the solver call only, must not be stored |
+
+An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamapiredundantaxesoptimizer) of an operation puts into a machine pose.
 
 ### Solving positions
 
@@ -788,26 +797,28 @@ Machine evaluator: stores the state of the machine and solves kinematic problems
 | `RailCount()` | `int` | Number of redundant robot rail axes |
 | `GetRailControlMode(int index)` / `SetRailControlMode(int index, TCamApiRailControlMode mode)` | `TCamApiRailControlMode` | How the redundant rail `0..RailCount-1` is resolved while solving the kinematics |
 
-### Feed and spindles (no helper wrappers)
+### Feed, spindles and coolant
 
-Call these through `Invoke`:
+Only `GetChannelCoolant` has a helper; call the other members through `Invoke`.
 
-| IDL member | Returns | Description |
-|---|---|---|
-| `ChannelCount` (R) | `int` | Number of simulation channels addressed by `GetChannelFeed` |
-| `GetChannelFeed(ChannelIndex)` | `TCamApiChannelFeedState` | Current feedrate state of channel `0..ChannelCount-1` |
-| `ActiveSpindleIndex` (R) | `int` | Index of the currently active spindle, or `-1` if no spindle is active |
-| `SpindleCount` (R) | `int` | Number of spindles in the machine schema |
-| `GetSpindleSpeed(SpindleIndex)` | `TCamApiSpindleSpeedState` | Current speed state of spindle `0..SpindleCount-1` |
+| IDL member | Helper | Returns | Description |
+|---|---|---|---|
+| `ChannelCount` (R) | — | `int` | Number of simulation channels addressed by `GetChannelFeed` |
+| `GetChannelFeed(ChannelIndex)` | — | `TCamApiChannelFeedState` | Current feedrate state of channel `0..ChannelCount-1`. Read a channel from the evaluator of that channel: the entries of the other channels there may be stale |
+| `GetChannelCoolant(ChannelIndex)` | `GetChannelCoolant(int channelIndex)` | `TCamApiChannelCoolantState` | Current coolant state of channel `0..ChannelCount-1`. A coolant-on command of the channel switches its tubes on, a coolant-off command switches off only its own tubes; a coolant-off command naming no tube switches off all coolant of the channel. For the live evaluator of a simulation channel it is the state of the last simulated frame; read a channel from the evaluator of that channel, the entries of the other channels there may be stale |
+| `ActiveSpindleIndex` (R) | — | `int` | Index of the currently active spindle, or `-1` if no spindle is active |
+| `SpindleCount` (R) | — | `int` | Number of spindles in the machine schema |
+| `GetSpindleSpeed(SpindleIndex)` | — | `TCamApiSpindleSpeedState` | Current speed state of spindle `0..SpindleCount-1` |
 
 ### Enumerations and records
 
 - `TCamApiAxisMotion`: `camLinear` (0) · `camRotary` (1).
-- `TCamApiMachineAxisInfo`: `Name` (user-facing, e.g. `"X"`, `"A"`), `Address` (unique machine schema identifier), `Motion` (`TCamApiAxisMotion`), `MinValue`, `MaxValue` (reachable range).
-- `TCamApiFeedMode`: `acfmUndefined` (0) · `acfmRapid` (1) · `acfmMMPM` (2, per minute) · `acfmMMPR` (3, per spindle revolution).
+- `TCamApiMachineAxisInfo`: `Name` (user-facing, e.g. `"X"`, `"A"`, `"Spindle"`), `Address` (unique machine schema identifier), `Motion` (`TCamApiAxisMotion`), `MinValue`, `MaxValue` (reachable range).
+- `TCamApiFeedMode`: `acfmUndefined` (0) · `acfmRapid` (1, rapid positioning) · `acfmMMPM` (2, per minute: mm/min or inch/min) · `acfmMMPR` (3, per spindle revolution: mm/rev or inch/rev).
 - `TCamApiChannelFeedState`: `FeedMode` (`TCamApiFeedMode`), `FeedValue` (in the units of `FeedMode`).
 - `TCamApiSpindleSpeedMode`: `cssmUndefined` (0) · `cssmOff` (1) · `cssmRPM` (2, constant RPM, G97 — read `SpeedRPM`) · `cssmCSS` (3, constant surface speed, G96 — read `SpeedCSS`).
-- `TCamApiSpindleSpeedState`: `SpeedMode` (`TCamApiSpindleSpeedMode`), `SpeedRPM`, `SpeedCSS`.
+- `TCamApiSpindleSpeedState`: `SpeedMode` (`TCamApiSpindleSpeedMode`), `SpeedRPM` (valid for `cssmRPM`; negative — counterclockwise, M04; positive — clockwise, M03), `SpeedCSS` (valid for `cssmCSS`; its sign gives the direction of rotation, as for `SpeedRPM`).
+- `TCamApiChannelCoolantState`: `IsOn` (`bool`; coolant is on: some tubes of `TubesMask`, or, when `TubesMask` is 0, the default coolant switched on without naming a tube, for example M08 of a G-code program), `TubesMask` (`uint`; tubes switched on by name: bit *i* is the tube with index *i* of `ICamApiTechOperation.GetCoolantTubeState` — bit 0 flood, bit 1 mist, bit 2 through the tool, the next bits the other tubes of the machine; see [coolant tubes](project.md#coolant-tubes)).
 - `TCamApiRobotFlip`: `arfA1` (0) — configuration of the first joint · `arfA3` (1) — third joint (elbow) · `arfA5` (2) — fifth joint (wrist).
 - `TCamApiRailControlMode`: `arcmFixed` (0) — keep the current value of the rail · `arcmNear` (1) — pick the nearest reachable value of the rail.
 
@@ -832,11 +843,14 @@ if (spindle >= 0)
         ? $"CSS {speed.SpeedCSS}" : $"RPM {speed.SpeedRPM}");
 }
 
+// the entries of the other channels may be stale: trust the one of the channel this evaluator belongs to
 int channelCount = evaluatorCom.Invoke(e => e.ChannelCount);
 for (int c = 0; c < channelCount; c++)
 {
     TCamApiChannelFeedState feed = evaluatorCom.Invoke(e => e.GetChannelFeed(c));
-    Console.WriteLine($"Channel {c}: {feed.FeedMode} {feed.FeedValue}");
+    TCamApiChannelCoolantState coolant = evaluatorCom.GetChannelCoolant(c);
+    Console.WriteLine($"Channel {c}: {feed.FeedMode} {feed.FeedValue}, " +
+                      $"coolant {(coolant.IsOn ? "on" : "off")}, tubes 0x{coolant.TubesMask:X}");
 }
 
 // Active work offset (G54 and siblings)
@@ -984,7 +998,7 @@ if (!sixthCom.IsNull)
 ```
 
 **Rotary-table vector** (`MachineConfigurationRobotRotaryTableHelper`) — orientation of the
-robot rotary table; reads and writes `MEParameters.RobotRotaryTableVector.*` in the operation XML.
+robot rotary table, the "Align tool" of the setup tab; reads and writes `MEParameters.RobotRotaryTableVector.*` in the operation XML.
 `SetVec(vecType, positioningMode)` / `SetVecCustom(customVec, positioningMode)` set it;
 `IsVec(out vecType, out positioningMode)` / `IsVecCustom(out customVec, out positioningMode)`
 read it back; `PositioningMode()` / `SetPositioningMode(mode)` access the mode alone, keeping the
@@ -1039,7 +1053,7 @@ Access to the library of machines of the CAM system: the machine of the active p
 
 **`LoadMachineFromFile`.** The file is read even when it is not registered in any scan folder and even when it has no `MachineRegistrator` block (a MachineMaker/DMC export). The machine becomes resolvable by `FindMachine` and applicable via `SetActiveProjectMachine` for the current session. `typeName` selects the root machine type; `""` picks the first machine type in the file.
 
-**Machine change event.** `RegisterCurrentMachineChangedHandler` is called right after the machine of the active project changed. By default the callback fires asynchronously on a background thread — marshal to the UI thread before touching UI; pass `async: false` to receive it on the thread that changed the machine. The wrapper handed to the callback is disposed right after it returns, and it is null-wrapped (`IsNull`) when the project is left without a machine. Keep the returned handler object referenced while subscribed.
+**Machine change event.** The callback of `RegisterCurrentMachineChangedHandler` is called right after the machine of the active project changed. By default the callback fires asynchronously on a background thread — marshal to the UI thread before touching UI; pass `async: false` to receive it on the thread that changed the machine. The wrapper handed to the callback is disposed right after it returns, and it is null-wrapped (`IsNull`) when the project is left without a machine. Keep the returned handler object referenced while subscribed.
 
 **Wrapper lifetime.** `EnumerateMachines` disposes each wrapper on the next step of the enumeration — use it inside the loop.
 
@@ -1273,7 +1287,7 @@ Enumerating helpers differ in who owns the yielded wrappers:
 | Machine info | [`ProjectMachine/ExtensionUtilityProjectMachineInfoNet/`](../../ProjectMachine/ExtensionUtilityProjectMachineInfoNet/) | `ICamApiMachineInfo` |
 | Machine XML props change | [`ProjectMachine/MachinePropsChangeNet/`](../../ProjectMachine/MachinePropsChangeNet/) | `ICamApiMachine`, `XMLProp` |
 | Add tool to operation | [`Technologist/Operation/OperationToolAddNet/`](../../Technologist/Operation/OperationToolAddNet/) | `ICamApiMachiningToolsManager`, `AddToolToProject` |
-| Library tool for an operation | [`ToolAssemblies/LibraryToolForOperationNet/`](../../ToolAssemblies/LibraryToolForOperationNet/) | `ICamApiMachineTools.FindTools`, `ICamApiToolComponent`, `ICamApiTechOperationWithToolAssembly.InstallTool` |
+| Library tool for an operation | [`ToolAssemblies/LibraryToolForOperationNet/`](../../ToolAssemblies/LibraryToolForOperationNet/) | `ICamApiMachineTools.FindTools`, `ICamApiToolComponent` (`GetParameters`, `GetParameter`, `GetOverhang`), `ICamApiTechOperationWithToolAssembly.InstallTool` and `ToolNodeID` |
 | Tool orientation from faces | [`FullWorkflow/ToolOrientationFromFacesNet/`](../../FullWorkflow/ToolOrientationFromFacesNet/) | `ICamApiMachineEvaluator`, `InitMachineEvaluator`, `NextPosOutOfLimits`, `SetToolOrientationFromEvaluator`, flips |
 | Part calibration workflow | [`FullWorkflow/PartCalibrationWorkflowNet/`](../../FullWorkflow/PartCalibrationWorkflowNet/) | `ICamApiMachinesLibrary.FindMachine`, `SetActiveProjectMachine` |
 | DIN 4000 tool import | [`MachiningTools/DIN4000ImportPluginNet/`](../../MachiningTools/DIN4000ImportPluginNet/) | `IMTI_MachiningToolsImportLibrary`, tool storage creation |

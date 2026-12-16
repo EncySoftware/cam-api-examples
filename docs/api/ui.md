@@ -2,6 +2,8 @@
 
 This document covers the in-process UI interfaces: the main application window, the 3D viewport, the view cube, custom 3D rendering, the context-menu extensions, and the dialog helpers.
 
+Automation of the interface (the tree of the windows and elements of ENCY, their snapshots, actions and change events — `ICamApiApplicationMainForm.UiAutomation`) has its own page: [ui-automation.md](ui-automation.md).
+
 ---
 
 ## Table of Contents
@@ -45,6 +47,7 @@ Represents the main ENCY application window. Obtained from `ICamApiApplication.M
 | `InstanceTag` | `ICamApiInstanceTag*` | R | Badge of this instance in the header of the main window — see [below](#icamapiinstancetag). Helper: `mainFormCom.GetInstanceTag()` |
 | `IconManager` | `ICamApiIconManager*` | R | Icons the main window draws — see [below](#icamapiiconmanager). Null in an application without the ENCY interface. Helper: `mainFormCom.GetIconManager()` |
 | `ActiveMainTabId` | `string` | R | Id of the active main tab: `"model"`, `"machining"` or `"simulation"` for the built-in tabs (constants `MainTabIds.Model` / `.Machining` / `.Simulation`), the `IExtensionTypeInfo.Id` for the tab of a `main_tab` extension; empty when the application has no main tabs or has not shown a tab yet. While the tab is being switched it may already give the new tab before the event comes. Helper: `mainFormCom.ActiveMainTabId()` |
+| `UiAutomation` | `ICamApiUiAutomation*` | R | Automation of the interface of this instance: the tree of its windows and elements, their snapshots, the actions a user does with them and the events of their changes — see [ui-automation.md](ui-automation.md). Helper: `mainFormCom.GetUiAutomation()` (a null wrapper when the application has none) |
 
 ### TCamApiRect
 
@@ -173,7 +176,11 @@ var tabHandler = mainFormCom.RegisterActiveMainTabChangedHandler("myPlugin.tab",
 // keep tabHandler referenced; later: mainFormCom.UnregisterHandler("myPlugin.tab");
 ```
 
-> See: [`UI/ExtensionMainTabNet/project/main/MainTabPage.xaml.cs`](../../UI/ExtensionMainTabNet/project/main/MainTabPage.xaml.cs) — `SetActiveMainTab(MainTabIds.Model)` from an extension tab.
+> See: [`UI/ExtensionMainTabNet/`](../../UI/ExtensionMainTabNet/project/main/) — an extension of the `main_tab`
+> group: its own tab next to **Model**, **Machining** and **Simulation**, whose page shows the name of the active
+> project in the colours of the current theme and follows theme changes (`ExtensionMainTab.cs`); its button calls
+> `SetActiveMainTab(MainTabIds.Model)` from the page thread through `ComWrapper` (`MainTabPage.xaml.cs`). The entry
+> point itself is described in [entry-points.md → IExtensionMainTab](entry-points.md#iextensionmaintab).
 
 ### ICamApiMainFormUiInfo — UI state snapshot
 
@@ -208,6 +215,19 @@ is not raised for the tag: read `ICamApiInstanceTag.Text`.
 Each `ICamApiMainFormUiPLMInfoItem` has `GetCaption() → string` (UI caption), `GetConnected() → bool`
 (UI connected state), `GetSupportPrj() → bool` (the connection supports projects) and
 `GetConnectionId() → int64` (the id the PLM methods above take). No helper — call via `Invoke`.
+
+### TProjectSaveMode and TCloudProjectState
+
+Two more enumerations are declared in `CAMAPI.ApplicationMainForm`; no member of the API takes or returns them.
+
+`TProjectSaveMode` (where a project is saved): `psmLocal` (1, local file) · `psmPlm` (PLM) · `psmCloud`
+(project library in the cloud).
+
+`TCloudProjectState` (state of a cloud project): `cpsNotConnected` (the application is not connected to the
+cloud) · `cpsNotInCloud` (the project is local and not in the cloud) · `cpsInCloud` (cloud project, up to date) ·
+`cpsUploading` (cloud project being uploaded) · `cpsHasNotifications` (cloud project with unread notifications) ·
+`cpsNotDeterminedCloud` (the project is in the cloud in various files) · `cpsOutdatedInCloud` (cloud project, a newer
+version is on the server).
 
 ### .NET helper usage
 
@@ -335,12 +355,13 @@ helper class `VisibilityManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode |
-| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab |
+| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode; `false` for a mode or object outside its enumeration |
+| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab. A mode or object outside its enumeration changes nothing |
 | `GetMachineCSHidden()` / `SetMachineCSHidden(value)` | The active coordinate systems the machine shows are hidden whatever the display settings, as the built-in item properties window hides them while it shows the coordinate system of an item. Not saved: set it back to `false` when done. Stays `false` while no machine is shown |
 | `GetModelItemEditingMode()` / `SetModelItemEditingMode(value)` | The mode of editing model items that the built-in item properties window turns on while it is open: the selected items of the model formers of the operation are shown even where the display of their former is off, and curves are picked through the model. Not saved: set it back to `false` when done |
 | `GetActiveCSVisible()` / `SetActiveCSVisible(value)` | The axes of the active coordinate system are shown in the 3D view. The same setting as the "Active coordinate system" option of the application settings: **global for all work modes and saved with the settings** — set it back to the value read before when done |
 | `GetGroundPlaneVisible()` / `SetGroundPlaneVisible(value)` | The ground plane is shown in the 3D view. The same setting as the "Environment" item of the view cube menu: **global and saved with the settings** — set it back to the value read before when done |
+| `GetObjectColored(mode, objectType)` / `SetObjectColored(mode, objectType, isColored)` (throw) · `TryGetObjectColored(mode, objectType, out status)` / `TrySetObjectColored(mode, objectType, isColored, out status)` | The items of `objectType` are drawn in the work mode in their own colors: `true` draws each item in its own color, `false` draws all of them in the one color of the display settings of the object. The single color option of the display settings is the reverse of this value. Only `awoGeomModel`, `awoMachiningResult`, `awoTool` and `awoToolPath` have this setting: for another object, or a mode or object outside its enumeration, the call fails (`rsError`) and `SetObjectColored` changes nothing, while `GetObjectVisibility` / `SetObjectVisibility` take any object. Setting it changes the display setting itself: **global for all projects and saved with the settings** — set it back to the value read before when done. Raw: `GetObjectColored(mode, objectType, out TResultStatus) → boolean`, `SetObjectColored(mode, objectType, isColored, out TResultStatus)` |
 
 `ICamApiViewPort.SaveImage` draws the view with `ActiveCSVisible` and `GroundPlaneVisible` as they are.
 
@@ -382,8 +403,8 @@ helper class `FiltersManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetFilterEnabled(filterType)` | Whether the filter type is enabled |
-| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type |
+| `GetFilterEnabled(filterType)` | Whether the filter type is enabled; `false` for a filter type outside its enumeration |
+| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type. A filter type outside its enumeration changes nothing |
 
 `TWorkFilterType`: `awfGroup` (groups) · `awfPoint` (points) · `awfCurve` (curves) · `awfMesh`
 (meshes) · `awfFace` (faces) · `awfEdge` (edges) · `awfVertex` (vertices).
@@ -524,6 +545,12 @@ indicator and releases the COM object — so always keep it in a `using`.
 
 `pietBreak` is the one that matters for cancellable work — it is how the user asks your
 loop to stop.
+
+The raw `ICamApiProgressIndicator` behind the wrapper: `Show` / `Hide` / `SetPercent(value)` /
+`SetCaption(value)`, each with `out TResultStatus`; `GetPercent()`, `GetCaption()`;
+`RegisterHandler(handlerIdent, handler, events, out TResultStatus)` — the handler implements
+`ICamApiEventHandler` and `ICamApiHandlerProgressIndicator.ProgressIndicatorEvent(handlerIdent, eventType)`, an
+empty `events` list receives all events; `UnregisterHandler(handlerIdent, out TResultStatus)`.
 
 ```csharp
 using var mainFormCom = appCom.MainForm();
@@ -914,6 +941,9 @@ none of the content aspects. The `As…()` helpers are built on `ComWrapper.AsIn
 which returns `null` (not a wrapper holding null) when the object lacks the aspect — test with
 `is null` before calling into it.
 
+Changes of a visual object show in the view once the ENCY main thread handles its queue, in one frame for all the
+changes made before it; `ICamApiViewPort.ScreenToWorld` draws that frame itself before reading the point.
+
 | Aspect | Helper | What it adds |
 |---|---|---|
 | `ICamApiRenderableVO` | `AsRenderable()` | Colour, meshes, polylines, line width, `Clear` |
@@ -1019,7 +1049,8 @@ if (!hotCom.IsNull)
 ### ICamApiMeshBuilder
 
 Builds a mesh caller-side, then hands the whole result over in a single `AddMesh` — vertices
-are added once and referenced by index from triangles.
+are added once and referenced by index from triangles. A mesh without per-vertex colours takes its colour from the
+visual object at the moment it is added (`SetColor` before `AddMesh`).
 
 | Helper method | Description |
 |---|---|
@@ -1042,7 +1073,8 @@ per vertex. They take `ReadOnlySpan<double>` / `ReadOnlySpan<int>`, pinned for t
 of the call — the kernel copies the data, so the spans need not outlive it.
 
 For a **planar** face with holes, add the outer loop first, then each hole, all between
-`BeginFace`/`EndFace`. Non-planar surfaces must be supplied as triangles.
+`BeginFace`/`EndFace`; the kernel triangulates them by the even-odd rule. Non-planar surfaces must be supplied as
+triangles.
 
 > Per-vertex colours and UVs are **all-or-nothing per builder**: once any vertex carries a
 > colour, vertices added without one default to white; the same holds for UVs, defaulting to
@@ -1077,7 +1109,12 @@ using (var passCom = objCom.AsCustomPass())
 
 Contours go through the same renderable aspect — `AddPolyline(coords, closed)` in bulk, or
 `BeginPolyline`/`AddPolylinePoint`/`EndPolyline` point by point. Polylines are always drawn
-unlit, so `Lit` and the material preset do not affect them.
+unlit, so `Lit` and the material preset do not affect them. The polylines of a `Transparent` object that has faces
+are drawn only while the mouse is over the object; an object of polylines alone draws them always.
+
+`ICamApiCustomPassVO`: `Overlay` (default `false`) turns depth testing off for the faces, so other geometry never
+hides them; `Transparent` (default `false`, faces opaque and alpha ignored) blends the faces with what is behind them
+by the colour alpha.
 
 `SetColor` channels are `0..255` and are masked to the low 8 bits, so `256` silently reads
 as `0` — clamp before passing. An alpha below 255 renders the object as a semi-transparent
@@ -1199,11 +1236,24 @@ using (var interactiveCom = objCom.AsInteractive())
 > ids cached across a rebuild must be dropped when the hotspots are cleared, or they will
 > refer to different handles.
 
-For richer handles, the raw interface also offers `AddHotSpotShaped` (a caller-supplied mesh
-instead of the default marker, optionally screen-scaled, `Rigid` so it stays put while
-driving an edit, or `Decorative` so it draws but cannot be grabbed) and
-`UpdateHotSpotShaped` (re-place a handle without disturbing an active drag). Both are
-`Invoke`-only — no helper wrapper yet.
+For richer handles, the raw interface also offers
+`AddHotSpotShaped(p, shape, screenScaled, rigid, decorative) → int` and
+`UpdateHotSpotShaped(id, p, shape, screenScaled, rigid, decorative)`, where `shape` is an
+`ICamApiMeshBuilder`. The shape replaces the default marker: it is built in the handle's local frame (origin at the
+handle position), uses the object's current colour, is drawn on top of all geometry, follows the handle while it is
+dragged, and is itself the pick target. `screenScaled` keeps a constant on-screen size (coordinates in screen
+units) instead of world units; `rigid` keeps the handle in place while dragged, so only the drag callback fires and
+the handler drives the edit (a rotation dial that stays centred); `decorative` draws the handle without letting it
+be hovered or grabbed. `UpdateHotSpotShaped` replaces the position and shape of a shaped handle and keeps its id, so
+handles can be re-placed while another one is dragged. Both are `Invoke`-only — no helper wrapper:
+
+```csharp
+using var interactiveCom = objCom.AsInteractive();
+using var knobCom = factoryCom.CreateMeshBuilder();
+// ... fill knobCom with the knob mesh, in screen units around (0, 0, 0)
+var center = new TST3DPoint { X = 0, Y = 0, Z = 0 };
+int knobId = interactiveCom.Invoke(o => o.AddHotSpotShaped(center, knobCom.Instance, true, false, false));
+```
 
 ### ICamApiGizmo
 
@@ -1349,6 +1399,16 @@ public class MyOperationPopup : IExtension, IExtensionOperationPopup
         }
     }
 }
+
+public class MakeNcOnClicked : ICamApiTechnologyFormOperationPopupItemOnClicked
+{
+    public void OnItemClicked(IExtensionOperationPopupItemOnClickedContext context, out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        var operation = context.SelectedOperation;   // ICamApiTechOperation the menu was opened on
+        // ... act on the operation; report a failure in resultStatus
+    }
+}
 ```
 
 > See: [`ExtensionOperationPopup/ExtensionOperationPopupNet/project/main/ExtensionOperationPopup.cs`](../../ExtensionOperationPopup/ExtensionOperationPopupNet/project/main/ExtensionOperationPopup.cs);
@@ -1409,6 +1469,9 @@ The inspector window `CreateWindow` / `CreateEmbeddedWindow` return. Helper clas
 | `Show()` | `Show()` | Shows the window non-modally |
 | `ShowModal() → TUIButtonType` | `ShowModal()` | Shows the window modally and returns the button the user pressed |
 | `Refresh()` | `Refresh()` | Reads the properties again and shows their current values without recreating the window; the embedded window keeps its scroll position. Call it after the extension changed a value itself; values typed in the window reach the setters without it. Call it on the ENCY main thread |
+
+`ICAMAPI_UIDialogWindowOnClose.OnClose(button)` is the close callback interface. `CAMAPI.UIDialogs` also declares
+`IPropIteratorSetter` (`SetValue(iterator)`), which no member of the API takes.
 
 ### TMessageDialogType enum
 

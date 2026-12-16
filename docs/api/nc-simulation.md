@@ -49,13 +49,13 @@ public enum TCamApiNCMakerSettingsType
 ### Settings objects
 
 `CreateSettings` returns the base interface `ICamApiMakeCncSettings` (it has no members). Query it
-for the interface that matches the type you asked for.
+for the interface that matches the type you asked for (`settingsCom.AsInstanceOf<ICamApiMakeCncSppxSettings>()`).
 
-| Interface | Member | Description |
-|---|---|---|
-| `ICamApiMakeCncDotnetSettings` | `SettingsFilePath` (read/write) | Path to the XML settings file of the .NET postprocessor |
-| `ICamApiMakeCncSppxSettings` | `OutputFolder` (read/write) | Folder of the result file |
-| `ICamApiMakeCncSppxSettings` | `NcFileName` (read/write) | Name of the result file |
+| Interface | Member | Helper | Description |
+|---|---|---|---|
+| `ICamApiMakeCncDotnetSettings` | `SettingsFilePath` (read/write) | `MakeCncDotnetSettingsHelper`: `SettingsFilePath()` / `SetSettingsFilePath(value)` | Path to the XML settings file of the .NET postprocessor |
+| `ICamApiMakeCncSppxSettings` | `OutputFolder` (read/write) | `MakeCncSppxSettingsHelper`: `OutputFolder()` / `SetOutputFolder(value)` | Folder of the result file |
+| `ICamApiMakeCncSppxSettings` | `NcFileName` (read/write) | `MakeCncSppxSettingsHelper`: `NcFileName()` / `SetNcFileName(value)` | Name of the result file |
 
 ### ICamApiNCMaker methods
 
@@ -74,7 +74,7 @@ returned by `ICamApiProject.SaveCLDataInfo` (which pairs the CLData file with th
 operations that produced it — see [project.md](project.md#icamapiproject)) and returns an
 `ICamApiNCGenerationResults` describing the outcome.
 
-`ICamApiNCGenerationResults` (all read-only):
+`ICamApiNCGenerationResults` (all read-only; helper `NCGenerationResultsHelper`, same names with `()`):
 
 | Member | Description |
 |---|---|
@@ -82,20 +82,29 @@ operations that produced it — see [project.md](project.md#icamapiproject)) and
 | `NCFileNames` | `IListString` of produced NC files |
 | `Messages` | `IListString` of postprocessor messages |
 | `TranslatedByDotNet` | `true` if a .NET postprocessor was used, `false` for SPPX |
-| `PostProcessorFilePath` / `Settings` | The postprocessor and settings that were used |
+| `PostProcessorFilePath` / `Settings` | The postprocessor and settings that were used (`Settings` has no helper: `resultsCom.InvokeAndWrap(r => r.Settings)`) |
 | `CLDataFileName` / `CLDataInfo` | The CLData file and its `ICamApiNCMakerCLDataInfo` |
 
 `ICamApiNCMakerCLDataInfo`: `CLDFileName` (string) + `OperationsList` — an
-`ICamApiNCMakerOperationsList` (`Count`, `OperationInfo[i]`). Each `TCamApiNCMakerOperationInfo`
-record carries `OpID`, `ParentOpID` (GUIDs), `Name`, `TypeName`.
+`ICamApiNCMakerOperationsList` (`Count`, `OperationInfo[index]`, index `0..Count-1`). Each
+`TCamApiNCMakerOperationInfo` record carries `OpID`, `ParentOpID` (GUIDs), `Name`, `TypeName`. These two
+interfaces have no helpers — read them through `Invoke`.
 
 ```csharp
 using var clInfoCom = projectCom.SaveCLDataInfo(clDataFile, operationIteratorCom);
 using var resultsCom = ncMakerCom.GenerateNC(clInfoCom, ppPath, settingsCom);
-if (resultsCom.Invoke(r => r.GeneratedOK))
+if (resultsCom.GeneratedOK())
 {
-    using var filesCom = resultsCom.InvokeAndWrap(r => r.NCFileNames);
+    using var filesCom = resultsCom.NCFileNames();
     // filesCom lists the generated NC programs
+}
+
+// operations the CLData was made of
+using var opsCom = clInfoCom.InvokeAndWrap(i => i.OperationsList);
+for (var i = 0; i < opsCom.Invoke(l => l.Count); i++)
+{
+    TCamApiNCMakerOperationInfo info = opsCom.Invoke(l => l.OperationInfo[i]);
+    Console.WriteLine($"{info.Name} ({info.TypeName})");
 }
 ```
 
@@ -133,12 +142,12 @@ projectCom.SaveClData(clDataFile, operationsCom);
 
 // Step 2 — create SPPX settings and fill them through the SPPX interface
 using var settingsCom = ncMakerCom.CreateSettings(TCamApiNCMakerSettingsType.ncsSppx);
-using var sppxCom = settingsCom.InvokeAndWrap(s => s as ICamApiMakeCncSppxSettings);
-sppxCom.Invoke(s =>
+using (var sppxCom = settingsCom.AsInstanceOf<ICamApiMakeCncSppxSettings>()
+    ?? throw new Exception("Unexpected settings type"))
 {
-    s.OutputFolder = Path.GetTempPath();
-    s.NcFileName = "part.nc";
-});
+    sppxCom.SetOutputFolder(Path.GetTempPath());
+    sppxCom.SetNcFileName("part.nc");
+}
 
 // Step 3 — point to the postprocessor file and generate (throws on rsError)
 var ppPath = Path.Combine(pathsCom.PostprocessorsFolder(), "Mill", "Fanuc (30i)_Mill.sppx");
@@ -195,7 +204,7 @@ Helpers: `CheckGouges()` / `SetCheckGouges(bool)` and the same getter/setter pai
 | `FastSimulateCurrentOperation()` | Calculate simulation results for the current operation |
 | `FastSimulateUpToCurrentOperation()` | Calculate from the first operation up to and including the current one |
 | `FastSimulateAllOperations()` | Calculate for every operation in the project |
-| `ResetSimulationResults()` | Stop the current simulation and delete all simulation results |
+| `ResetSimulationResults()` | Stop the current simulation and delete its results on the workpiece. The marks the simulation left on the toolpath nodes (`ICamApiMcdNode.Simulated`, `RemovedMaterial`) may stay |
 
 ### Smooth (interactive) simulation methods
 
@@ -240,27 +249,46 @@ simulation tree), `GCodeViewVisible` (NC text + simulation by NC), `Compensation
 
 ### Simulation events
 
-The simulator raises two events through `RegisterHandler(handlerIdent, handler, events, out status)` /
+The simulator raises four events through `RegisterHandler(handlerIdent, handler, events, out status)` /
 `UnregisterHandler(handlerIdent, out status)`:
 
-| Handler interface | Method | When |
-|---|---|---|
-| `ICamApiHandlerSimulatorStarted` | `SimulatorStarted(handlerIdent)` | Right after a simulation run starts: smooth, step or fast |
-| `ICamApiHandlerSimulatorStopped` | `SimulatorStopped(handlerIdent)` | Right after a run ends: finished, stopped by the user or broken. Comes once after every `SimulatorStarted` |
+| Handler interface | Method | When | Helper |
+|---|---|---|---|
+| `ICamApiHandlerSimulatorStarted` | `SimulatorStarted(handlerIdent)` | Right after a simulation run of the project starts: smooth, step or fast | `RegisterStartedHandler(handlerIdent, Action)` |
+| `ICamApiHandlerSimulatorStopped` | `SimulatorStopped(handlerIdent)` | Right after a run ends: finished, stopped by the user or broken. Comes once after every `SimulatorStarted` | `RegisterStoppedHandler(handlerIdent, Action)` |
+| `ICamApiHandlerSimulatorStoppedWithReason` | `SimulatorStoppedWithReason(handlerIdent, reason)` | Right after a run ends, with the reason (`TCamApiSimulationStopReason`). Comes once after every `SimulatorStarted`, right after `SimulatorStopped` | `RegisterStoppedWithReasonHandler(handlerIdent, Action<TCamApiSimulationStopReason>)` |
+| `ICamApiHandlerSimulatorCursorMoved` | `SimulatorCursorMoved(handlerIdent)` | The cursor of the simulator moves outside a simulation run: a command or an operation becomes current (in the simulation tree, and in the technology tree in any work mode), a step backward is done, `SimulationCurrentTime` is set. May come more than once for one move. Setting `CurrentMcdNode` or `CurrentOperation` of a channel does not raise it. Read the new position from the channels and `SimulationCurrentTime` | `RegisterCursorMovedHandler(handlerIdent, Action)` |
+
+`TCamApiSimulationStopReason` — why a run ended:
+
+| Value | Meaning |
+|---|---|
+| `cssrFinished` = 0 | The run reached its end: the end of the technology or of the simulated range, or the step is done |
+| `cssrInterrupted` = 1 | Stopped before its end: by the user, by `SmoothSimulationStop`, by another run started during it, or by CAM itself |
+| `cssrError` = 2 | Stopped on a simulation error (collision, gouge, travel limit). Only while `BreakOnErrors` is set |
+| `cssrStopCommand` = 3 | Stopped on a STOP or OPSTOP command. Only while `BreakOnStopCommand` is set |
+| `cssrEndOfOperation` = 4 | Stopped at the end of an operation. Only while `BreakOnEndOfOperation` is set |
 
 Only a synchronous handler is accepted (`GetAsyncMode` returns `false`): it runs on the thread that
-runs the simulation, so `SimulatorStopped` never overtakes `SimulatorStarted`.
+runs the simulation, so `SimulatorStopped` never overtakes `SimulatorStarted`. The `SimulatorHelper`
+`Register…Handler` methods build such a handler around your delegate (the callback of
+`RegisterCursorMovedHandler` runs on the main thread), register it and return the handler object;
+`UnregisterHandler(handlerIdent)` removes every handler registered with that identifier. Both throw on
+`rsError`.
 
 ```csharp
 using var simulatorCom = projectCom.Simulator();
 
 // keep the returned objects referenced while subscribed
 _startedHandler = simulatorCom.RegisterStartedHandler("MyPlugin.SimStarted", () => OnRunStarted());
-_stoppedHandler = simulatorCom.RegisterStoppedHandler("MyPlugin.SimStopped", () => OnRunStopped());
+_stoppedHandler = simulatorCom.RegisterStoppedWithReasonHandler("MyPlugin.SimStopped",
+    reason => OnRunStopped(reason == TCamApiSimulationStopReason.cssrError));
+_cursorHandler = simulatorCom.RegisterCursorMovedHandler("MyPlugin.SimCursor", () => OnCursorMoved());
 
 // later
 simulatorCom.UnregisterHandler("MyPlugin.SimStarted");
 simulatorCom.UnregisterHandler("MyPlugin.SimStopped");
+simulatorCom.UnregisterHandler("MyPlugin.SimCursor");
 ```
 
 ### Simulation tolerances
@@ -270,14 +298,17 @@ Obtain them via `ICamApiProject.SimulationTolerances` (helper `projectCom.Simula
 class `SimulationTolerancesHelper`). They are saved with the project. Changing any tolerance to a
 different value resets the workpiece, because the existing simulation result no longer matches.
 
-`ICamApiSimulationTolerances`: `ModelTolerance()` / `ToolTolerance()` (each an
-`ICamApiSimulationObjectTolerance`), `UseApproxToolpath` (implicitly `true` when either tolerance
-uses the absolute value or `ModelTolerance.Equivalent` is below 50), `UseOneWorkpieceForAllCopies`
-(one workpiece model shared by all part copies).
+`ICamApiSimulationTolerances`: `ModelTolerance` / `ToolTolerance` (read-only, each an
+`ICamApiSimulationObjectTolerance`; helpers `ModelTolerance()` / `ToolTolerance()`), `UseApproxToolpath`
+(implicitly `true` when either tolerance uses the absolute value or `ModelTolerance.Equivalent` is
+below 50), `UseOneWorkpieceForAllCopies` (one workpiece model shared by all part copies).
 Each `ICamApiSimulationObjectTolerance` has `UseAbsolute` (absolute vs. equivalent),
 `Absolute` (`double`, current linear units, active when `UseAbsolute = true`), `Equivalent` (`int`,
 relative; for the workpiece model it is trackbar position × 10, for the tool (trackbar position − 1) × 25;
-active when `UseAbsolute = false`).
+active when `UseAbsolute = false`). The read/write members have getter/setter pairs in
+`SimulationTolerancesHelper`: `UseApproxToolpath()` / `SetUseApproxToolpath(value)`,
+`UseOneWorkpieceForAllCopies()` / `SetUseOneWorkpieceForAllCopies(value)`, `UseAbsolute()` /
+`SetUseAbsolute(value)`, `Absolute()` / `SetAbsolute(value)`, `Equivalent()` / `SetEquivalent(value)`.
 
 ```csharp
 using var tolCom = projectCom.SimulationTolerances();
@@ -303,9 +334,11 @@ operation.
 | Member (helper) | Type | Description |
 |---|---|---|
 | `Index()` | `int` | Zero-based channel index |
-| `CurrentOperation()` / `SetCurrentOperation(op)` | `ICamApiTechOperation` | Operation being processed in this channel; setting it activates the operation and redraws the scene |
-| `CurrentMcdNode()` / `SetCurrentMcdNode(node)` | `ICamApiMcdNode` | MCD node at the cursor (`Caption()` / `Info()` / `IsError()`); setting it moves the cursor and redraws |
+| `CurrentOperation()` / `SetCurrentOperation(op)` | `ICamApiTechOperation` | Operation being processed in this channel; setting it activates the operation and redraws the scene. The setter takes the raw `ICamApiTechOperation` |
+| `CurrentMcdNode()` / `SetCurrentMcdNode(node)` | `ICamApiMcdNode` | MCD node at the cursor (`Caption()` / `Info()` / `IsError()`); setting it moves the cursor and redraws. The setter takes the raw `ICamApiMcdNode` |
 | `MachineEvaluator()` | `ICamApiMachineEvaluator` | Live kinematic state at the cursor — `GetAbsoluteMatrix()` (tool control point in the geometric CS), `GetCurrentWorkpieceCSWorldMatrix()` (WCS) |
+
+Setting `CurrentOperation` or `CurrentMcdNode` does not raise `SimulatorCursorMoved`.
 
 > The evaluator reflects the last simulated frame — read it on a paused or stepped cursor, not while
 > simulation is running. Its mutating methods (`SetNextPos`, `CalcNextPos*`, `TCPMEnabled`) act on
@@ -386,7 +419,7 @@ Defined in `CAMAPI.MCDFormerTypes`.  The helper base class `CLDRecevierWrapperDe
 |--------|-------------|
 | `CutTo(p)` | 3-axis linear move to point `p` |
 | `CutTo5d(p, n)` | 5-axis linear move: position `p`, tool axis `n` |
-| `CutTo6d(m)` | 6-axis linear move: full transformation matrix `m` (`TST3DMatrix`) |
+| `CutTo6d(p)` | 6-axis linear move: full transformation matrix `p` (`TST3DMatrix`) |
 | `ArcTo2d(pe, pc, plane, rc, canBeFull)` | 2D arc: end point `pe`, centre `pc`, working plane, radius, full-circle flag |
 | `ArcTo3d(pe, pc, nc, rc, canBeFull)` | 3D arc in the plane defined by `nc` (arc-plane normal at the centre) |
 | `ArcTo5d(pe, ne, pc, nc, rc, canBeFull)` | 5-axis arc: end position+normal, centre position+normal, radius |
@@ -597,8 +630,10 @@ public void MakeWorkPath(ICamApiCLDReceiver cldFormer, ICamApiTechOperation tech
 }
 ```
 
-Helper: `MachineCLDReceiverHelper` gives the same calls on a `ComWrapper<ICamApiMachineCLDReceiver>`,
-plus `AddPPFun(subCode, parameters)` that wraps `OpenPPFun` / `AddPPFunParam` / `ClosePPFun`.
+Helper: `MachineCLDReceiverHelper` gives the same calls on a `ComWrapper<ICamApiMachineCLDReceiver>`
+(`MachineEvaluator()` for the property), except the PPFUN triple: `AddPPFun(subCode, parameters)`
+(`IReadOnlyDictionary<int, double>`, keys are the 1-based parameter indexes) calls `OpenPPFun` /
+`AddPPFunParam` / `ClosePPFun` in one go.
 
 **Machine CLData event.** `ICamApiHandlerApplicationMachineCLDataRequested.MachineCLDataRequested(handlerIdent, receiver, operationId)`
 is fired while an operation that makes machine CLData is calculated; the handler gets the live
@@ -652,6 +687,15 @@ value from `CAMAPI.MCDFormerTypes`. Switch on it to decide which typed sub-recei
 | Plane and coordinate system | `cmdPlane` = 99, `cmdOrigin` = 1027, `cmdRoTabl` = 1026, `cmdSafPos` = 1094 |
 | NURBS data | `cmdCoeff` = 2330 |
 | Special movements | `cmdMovNRB` = 3041, `cmdEDMMove` = 16001 |
+| Structure (approach, return) | `cmdStructure` = 2015 |
+| Subroutine call | `cmdCallSub` = 52 |
+| Lathe cycles (finishing, roughing, grooving, multi-pass threading) | `cmdLatheFinishing` = 400, `cmdLatheRoughing` = 401, `cmdLatheGrooving` = 402, `cmdLatheThreading` = 403 |
+| 5-axis drilling cycle | `cmd5DDrill` = 481 |
+| Workpiece and axes | `cmdTakeover` = 2010 (part takeover between workpiece holders), `cmdSelWorkpiece` = 2011 (active workpiece), `cmdAxesBrake` = 2012 (axis brakes on/off), `cmdSyncAxes` = 2016 (synchronous motion of axes on/off) |
+| Channels | `cmdWaitSyncPoint` = 2014 (synchronization point of channels) |
+| Tool contact | `cmdTLContact` = 2017 (surface normal at the tool contact point, 5D compensation) |
+| Working unit | `cmdPower` = 2018 (power of a laser, extruder or torch in percent of the nominal), `cmdEffector` = 2019 (working unit on/off: welding, painting, laser, extruder, torch) |
+| Not a CLData command | `cmdNone` = 0 (the root of a toolpath, a group of moves) |
 
 ### Implementation skeleton
 
@@ -706,9 +750,10 @@ The helpers come in two styles — know which one you call:
 | Throwing | `AsWithBoxPrimitives()`, `AsWithCylinderPrimitives()`, `AsWithCastingPrimitive()`, `AsWithTurnWorkpiece()`, `AsWithPolygonalPrism()`, `AsWithSolid()`, `AsWithPrism()`, `AsWithReferenceToPrevious()`, `AsWithSimulationResult()`, `AsWithCurve2D()`, `AsWithCurve5D()`, `AsWithLevels()`, `AsWithZones()`, `AsWithHoles()`, `AsWithDriveFaces()`, `AsWithPocket()`, `AsWithTurnGeometry()`, `AsWithGeom25D()`, `AsWithSharpEdge()`, `AsWithChamferFaces()`, `AsWithLatheContouringItems()`; item-level `AsSimpleBoxPrimitive()`, `AsSimpleCylinderPrimitive()`, `AsHoleCylinderPrimitive()` | exception |
 | Generic | `com.AsInstanceOf<TTarget>()` / `com.AsInstanceOfOrThrow<TTarget>()` (on any `ComWrapper`) | C# `null` / `InvalidCastException` |
 
-Mixins without an `As…` helper (`ICamApiModelFormerWithAreas`, `…WithProjectCurves`,
-`…WithTurnMachineModel`, `…WithPnPItems`, `…WithPointWeldingItems`, `…WithJobMode`,
-`…WithProbingItems`) are narrowed with `AsInstanceOf<T>()`. `AsInstanceOf` returns an independent
+Mixins without an `As…` helper (`ICamApiModelFormerWithAreas`, `ICamApiModelFormerWithProjectCurves`,
+`ICamApiModelFormerWithTurnMachineModel`, `ICamApiModelFormerWithPnPItems`,
+`ICamApiModelFormerWithPointWeldingItems`, `ICamApiModelFormerWithJobMode`,
+`ICamApiModelFormerWithProbingItems`) are narrowed with `AsInstanceOf<T>()`. `AsInstanceOf` returns an independent
 wrapper you dispose yourself. `AsLcs()`, `AsTwoPoints()` and `AsGeometryGroup()` share the source's
 RCW — do not use their result past the source wrapper's lifetime.
 
@@ -860,7 +905,9 @@ not) mirrors the "Add tabs" dialog: `CreateBridgeParams()` → `ICamApiBridgePar
 `SetStrategyIsQuantityPerCount(desiredBridgeCount, avoidCorners, mergeTabsValueMode, mergeTabsValue)`,
 `SetStrategyIsLinearDensity(linearDensityMode, linearDensityValue, minimalBridgeCount, avoidCorners, mergeTabsValueMode, mergeTabsValue)`,
 `SetStrategyIsAreaDensity(areaDensityMode, areaDensityValue, minimalBridgeCount, avoidCorners, mergeTabsValueMode, mergeTabsValue)`
-with matching `GetStrategyIs…` readers.
+with matching readers `GetStrategyIsQuantityPerCount`, `GetStrategyIsLinearDensity`,
+`GetStrategyIsAreaDensity` (each returns `true` with the values when that strategy is active; the helpers
+return `(bool IsActive, …)` tuples).
 Enumerations: `TBridgeScope` (`bsClosedAndUnclosed` = 0, `bsClosedOnly` = 1, `bsUnClosedOnly` = 2),
 `TBridgeDimMode` (`bdmDistance` = 0, `bdmPercent` = 1 — percent of the tool nominal diameter),
 `TBridgeHeightMode` (`bhmDistance` = 0, `bhmPercent` = 1, `bhmFullHeight` = 2 — value ignored),
@@ -895,8 +942,11 @@ Each item can be cast to `ICamApiCurve5DModelItem` (helper `Curve5DModelItemHelp
 Feed zones segment a 5D curve into regions with different feed rates. `ICamApiFeedPointList`
 (helper `FeedPointListHelper`): `AddFeedPoint(position, length)` → index, `RemoveFeedPoint(i)`,
 `Clear()`, `Count`, `TStart(i)` / `TEnd(i)` / `TCenter(i)` (curve parameters), and per index
-`Position`, `Length`, `FeedType`, `FeedRatePercentage` (0..100), `FeedRateChangeType` with
-`Get…` / `Set…` helpers.
+`Position`, `Length`, `FeedType`, `FeedRatePercentage` (0..100), `FeedRateChangeType` with the
+helpers `GetPosition(i)` / `SetPosition(i, value)`, `GetLength` / `SetLength`, `GetFeedType` /
+`SetFeedType`, `GetFeedRatePercentage` / `SetFeedRatePercentage`, `GetFeedRateChangeType` /
+`SetFeedRateChangeType`. `AddFeedPoint`, `RemoveFeedPoint` and `Clear` report errors through
+`out TResultStatus` (the helpers throw).
 
 ```csharp
 using var curveCom = itemCom.AsInstanceOfOrThrow<ICamApiCurve5DModelItem>();
@@ -929,7 +979,7 @@ Assigns hole features or programmatically creates new holes (helper `ModelFormer
 | `AddHolesSelected()` | Holes from the current selection |
 | `CreateNewHole(holeLCS, diameter)` | One hole → `ICamApiHoleModelItem` |
 | `AddHoleFromFeature(featureCom)` | Hole(s) from a recognized `ICamApiHoleFeature` / `ICamApiComplexHoleFeature`: one item for a simple hole, one per step for a complex one; keeps the base cylindrical/conical face of the recognition (see [feature-finder.md](feature-finder.md)) |
-| `CreateHoleSpecList()` / `AddHolesBatch(specs)` | Batch creation from an `ICamApiHoleSpecList` |
+| `CreateHoleSpecList()` / `AddHolesBatch(specs)` | Batch creation from an `ICamApiHoleSpecList`: each spec becomes a hole at the list `LCS` shifted by the spec's (X, Y, 0), with its diameter and the common top/bottom levels; returns the created items |
 
 ```csharp
 using var holesCom = mfCom.AsWithHoles();
@@ -947,12 +997,51 @@ holeCom.SetBottomLevelMode(THoleBottomLevelMode.hblmManual);
 holeCom.SetDrillTipCompensation(THoleDrillTipCompensation.hdtAuto);
 ```
 
-`ICamApiHoleModelItem` (helper `HoleModelItemHelper`): `HoleLCS`, `Diameter`, `TopLevel`,
-`TopLevelMode`, `BottomLevel`, `BottomLevelMode`, `DrillTipLength`, `DrillTipCompensation`,
-`AxisInverted`.
+`ICamApiHoleModelItem` (helper `HoleModelItemHelper`, `HoleLCS()` / `SetHoleLCS(value)` and so on):
+`HoleLCS`, `Diameter`, `TopLevel`, `TopLevelMode`, `BottomLevel`, `BottomLevelMode`, `DrillTipLength`,
+`DrillTipCompensation`, `AxisInverted` (read/write), `Thread` (read-only, `ICamApiHoleThread`, helper
+`Thread()` — the thread of the hole that thread milling uses, see below).
 `THoleTopLevelMode`: `htlmAutoByWorkpiece`, `htlmManual`, `htlmAutoByFeature`, `htlmDefault`.
 `THoleBottomLevelMode`: `hblmAutoByFeature`, `hblmAutoByModel`, `hblmManual`, `hblmDefault`.
 `THoleDrillTipCompensation`: `hdtNone`, `hdtToolTip`, `hdtLength`, `hdtAuto`.
+
+**Thread of a hole.** `ICamApiHoleThread` (helper `HoleThreadHelper`: `Source()` / `SetSource(value)`
+and the same getter/setter pairs for every property, `ApplyLibraryThread(libraryThreadCom)`). A setter
+changes the hole at once by the rules of the inspector: another `IsExternal` resets the diameters by the
+hole; other diameters, pitch or starts clear `Designation`; a library thread with another `Designation`
+becomes `htsManual`. So set `IsExternal` first and `Designation` last. A thread with `Source` =
+`htsCadModel` is read-only: every setter but `Source` fails. Lengths are in the units of the project,
+the angle in degrees.
+
+| Member | Type | Description |
+|---|---|---|
+| `Source` | `TCamApiHoleThreadSource` | Where the thread comes from |
+| `IsExternal` | `bool` | External thread (on a boss), not internal (in a hole). Another value resets the diameters by the diameter of the hole |
+| `MajorDiameter` / `MinorDiameter` | `double` | Greater than zero. The major diameter of an external thread, and the minor diameter of an internal one, is also the diameter of the hole |
+| `PitchSource` | `TCamApiHoleThreadPitchSource` | How the pitch is given |
+| `Pitch` | `double` | Pitch the machining uses, by `PitchSource`: the value set, the tooth step of the thread mill (0 without one) or 1 / `ThreadsPerUnit`. The lead is `Pitch` × `StartCount`. A value set must be greater than zero and sets `PitchSource` to `htpsValue` |
+| `ThreadsPerUnit` | `double` | Threads per unit of length of the project (per inch in an inch project); used only when `PitchSource` = `htpsThreadsPerUnit`. A value set must be greater than zero and sets `PitchSource` to `htpsThreadsPerUnit` |
+| `StartCount` | `int` | Number of starts, at least 1 |
+| `IsLeftHand` / `IsTapered` | `bool` | Left-hand thread / tapered thread |
+| `TaperAngle` | `double` | Taper angle in degrees, −45 to 45; used when `IsTapered` |
+| `Designation` | `string` | For example `"M10x1.5"`. A thread without one gives a designation made of the major diameter and the pitch; setting an empty string returns to it |
+| `ApplyLibraryThread(thread)` | method | Takes the thread of a row of a thread library (`ICamApiThread`, see [tools-machine.md](tools-machine.md#libraries-and-thread-libraries)) as the inspector does: diameters, pitch, starts, taper and designation of the row; `Source` becomes `htsLibrary`. A pitch in threads per inch becomes `ThreadsPerUnit` in an inch project and `Pitch` otherwise. `IsExternal` and `IsLeftHand` are kept, so set `IsExternal` first. Fails for a face thread of the library and for a thread with `Source` = `htsCadModel` |
+
+`TCamApiHoleThreadSource`: `htsManual` = 0 (set by hand, every value can be changed), `htsCadModel` = 1
+(the thread of the CAD model on the axis of the hole; setting it makes CAM find that thread and copy it,
+and the setter fails with the reason when there is none; the values are read-only — set `htsManual` to
+change them), `htsLibrary` = 2 (a row of a thread library; set by `ApplyLibraryThread`, setting `Source`
+to it fails).
+`TCamApiHoleThreadPitchSource`: `htpsValue` = 0 (the value set to `Pitch`), `htpsFromTool` = 1 (the tooth
+step of the thread mill of the operation), `htpsThreadsPerUnit` = 2 (`Pitch` = 1 / `ThreadsPerUnit`).
+
+```csharp
+using var holeCom = holesCom.CreateNewHole(lcs, 10.0);
+using var threadCom = holeCom.Thread();
+threadCom.SetIsExternal(false);                 // first: resets the diameters by the hole
+threadCom.SetPitch(1.5);                        // PitchSource becomes htpsValue
+threadCom.SetDesignation("M10x1.5");            // last: other changes clear it
+```
 
 **Hole patterns.** `ICamApiHoleSpecList` (helper `HoleSpecListHelper`) carries settings shared by
 every hole — `LCS` (pattern X/Y in its XY plane, hole axis along its Z), `TopLevel` +
@@ -1113,23 +1202,24 @@ var (isDistance, step) = roughCom.GetRoughStepIsDistance();
 | `ICamApiLatheCycleProfile` | `LengthCorrector`, `ArcRollMode` |
 | `ICamApiLatheCycleOffsetRoughing` | `RadialThickness`, `AxialThickness`, `PassCount`, `FinishPass`, `RoughStock`, `StartPoint`, `CheckWorkpiece` (`TLatheCheckWorkpiece`), `LengthCorrector`, `CompensationType`, `ArcRollMode` |
 | `ICamApiLatheCycleOffsetLegacy` | Same as Offset Roughing without `CheckWorkpiece` |
-| `ICamApiLatheCycleRoughingAdvanced` | `Direction`, `RoughStepType` + `Get/SetRoughStepIsDistance`, `Get/SetRoughStepIsCount`, `UseOverlap`, `SafeDist`, `UseLeadsInPasses`, `FinishPass`, `RoughStock`, `StartPoint`, `ChipBreaking`, `CheckWorkpiece` (`TLatheRoughingCheckWorkpiece`), `LengthCorrector`, `CompensationType`, `ArcRollMode` |
+| `ICamApiLatheCycleRoughingAdvanced` | `Direction`, `RoughStepType` + `GetRoughStepIsDistance` / `SetRoughStepIsDistance`, `GetRoughStepIsCount` / `SetRoughStepIsCount`, `UseOverlap`, `SafeDist`, `UseLeadsInPasses`, `FinishPass`, `RoughStock`, `StartPoint`, `ChipBreaking`, `CheckWorkpiece` (`TLatheRoughingCheckWorkpiece`), `LengthCorrector`, `CompensationType`, `ArcRollMode` |
 | `ICamApiLatheCycleRoughing` | Same as Roughing Advanced without `UseLeadsInPasses` and `CheckWorkpiece` |
-| `ICamApiLatheCycleZigzag` | `Passes`, `RoughStock`, `RoughStepType` + `Get/SetRoughStepIsDistance`, `Get/SetRoughStepIsPercent`, `AdjustStepEnabled`, `AdjustStepType` + `Get/SetAdjustStepIsDistance`, `Get/SetAdjustStepIsPercent`, `FinishDirection`, `SafeDist`, `WidthCompensationType`, `LengthCorrector`, `ArcRollMode` |
-| `ICamApiLatheCycleCommon` | `Inverted`, `MachiningSide`, `RoundingRadius`, `InterpolationTolerance`, `MachineUnderAxis`, `FinishPassStock`, tool-angle pairs `GetIsToolAngles…` / `SetToolAngles…` for `Off`, `WithoutPlunge`, `Flat`, `Steeply`, `All`, `Absolute`, `Groove` |
+| `ICamApiLatheCycleZigzag` | `Passes`, `RoughStock`, `RoughStepType` (`TLatheGrooveStepType`) + `GetRoughStepIsDistance` / `SetRoughStepIsDistance`, `GetRoughStepIsPercent` / `SetRoughStepIsPercent`, `AdjustStepEnabled`, `AdjustStepType` + `GetAdjustStepIsDistance` / `SetAdjustStepIsDistance`, `GetAdjustStepIsPercent` / `SetAdjustStepIsPercent`, `FinishDirection`, `SafeDist`, `WidthCompensationType` (`lwctControl` is hidden in the UI but accepted), `LengthCorrector`, `ArcRollMode` |
+| `ICamApiLatheCycleCommon` | `Inverted`, `MachiningSide`, `RoundingRadius`, `InterpolationTolerance`, `MachineUnderAxis`, `FinishPassStock`, tool-angle pairs `GetIsToolAngles<Mode>(out data, out status)` / `SetToolAngles<Mode>(data, out status)` with the record `TLatheToolAngles<Mode>`, `<Mode>` one of `Off`, `WithoutPlunge`, `Flat`, `Steeply`, `All`, `Absolute`, `Groove` (for example `GetIsToolAnglesFlat` / `SetToolAnglesFlat`) |
 | `ICamApiLatheCycleLeads` | `Approach` (`TLatheApproach`), `Engage`, `Retract` (`TLatheLeadParameters`) |
-| `ICamApiLatheCycleOverrideFeeds` | `IsOverride`; for `CutFeed`, `EngageFeed`, `RetractFeed`, `FinishCutFeed`, `TraversalFeed`: `…Measurement` + `Get/Set…IsPerMinute`, `…IsPerRevolution`, `…IsPercent`; `Get/SetTraversalFeedIsRapid` |
-| `ICamApiLatheCycleChipBreakingDwell` | `DwellMode`, `Get/SetDwellIsOff`, `Get/SetDwellIsRevolution`, `Get/SetDwellIsSecond` |
-| `ICamApiLatheCycleZigzagToolpath` | `CannedCycle`, `SmartOverlap`, `MultilayerEnabled`, `MultilayerReturnType`, `MultilayerDepthType` + `Get/SetMultilayerIsCount`, `…IsDepth`, `ChipBreakingCondition`, `ChipBreakingRepetition` + `Get/SetChipBreakingRepetitionIsCount`, `…IsDepth`, `ChipBreakingReturn` + `Get/SetChipBreakingReturnIsPercent`, `…IsDistance`, `DelayEnabled`, `DelayDurationType` + `Get/SetDelayIsSecond`, `…IsRevolution` |
-| `ICamApiLatheCycleGroove` | `Side`, `Passes`, `RoughDirection`, `MaxScallopType` + `Get/SetMaxScallopIsDistance`, `…IsPercent`, `RoughStepType` + `Get/SetRoughStepIsDistance`, `…IsPercent`, `AdjustStepEnabled`, `AdjustStepType` + `Get/SetAdjustStepIsDistance`, `…IsPercent`, `RoughStock`, `FinishDirection`, `SafeDist`, `CheckWorkpiece` (`TLatheGrooveCheckWorkpiece`), `CompensOnCut`, `CompensOffCut` |
-| `ICamApiLatheCycleGrooveBackOff` | `BackOffType` + `Get/SetBackOffIsDistance`, `Get/SetBackOffIsPercent` |
+| `ICamApiLatheCycleOverrideFeeds` | `IsOverride`; for each `<Feed>` of `CutFeed`, `EngageFeed`, `RetractFeed`, `FinishCutFeed`, `TraversalFeed`: `<Feed>Measurement` (`TLatheFeedRelativeMeasurement`), `Get<Feed>IsPerMinute` / `Set<Feed>IsPerMinute`, `Get<Feed>IsPerRevolution` / `Set<Feed>IsPerRevolution`, `Get<Feed>IsPercent` / `Set<Feed>IsPercent` (for example `GetCutFeedIsPerMinute`); `GetTraversalFeedIsRapid` / `SetTraversalFeedIsRapid` |
+| `ICamApiLatheCycleChipBreakingDwell` | `DwellMode`, `GetDwellIsOff` / `SetDwellIsOff`, `GetDwellIsRevolution` / `SetDwellIsRevolution`, `GetDwellIsSecond` / `SetDwellIsSecond`. A cycle without a dwell node always reads `lcbdmOff` and ignores every `Set…` |
+| `ICamApiLatheCycleZigzagToolpath` | `CannedCycle`, `SmartOverlap`, `MultilayerEnabled`, `MultilayerReturnType`, `MultilayerDepthType` + `GetMultilayerIsCount` / `SetMultilayerIsCount`, `GetMultilayerIsDepth` / `SetMultilayerIsDepth`, `ChipBreakingCondition`, `ChipBreakingRepetition` + `GetChipBreakingRepetitionIsCount` / `SetChipBreakingRepetitionIsCount`, `GetChipBreakingRepetitionIsDepth` / `SetChipBreakingRepetitionIsDepth`, `ChipBreakingReturn` + `GetChipBreakingReturnIsPercent` / `SetChipBreakingReturnIsPercent` (`int` value), `GetChipBreakingReturnIsDistance` / `SetChipBreakingReturnIsDistance`, `DelayEnabled`, `DelayDurationType` + `GetDelayIsSecond` / `SetDelayIsSecond`, `GetDelayIsRevolution` / `SetDelayIsRevolution` |
+| `ICamApiLatheCycleGroove` | `Side`, `Passes`, `RoughDirection`, `MaxScallopType` + `GetMaxScallopIsDistance` / `SetMaxScallopIsDistance`, `GetMaxScallopIsPercent` / `SetMaxScallopIsPercent` (meaningful when `Passes` is not `lzpFinishOnly` and `RoughDirection` = `grdForward`), `RoughStepType` + `GetRoughStepIsDistance` / `SetRoughStepIsDistance`, `GetRoughStepIsPercent` / `SetRoughStepIsPercent`, `AdjustStepEnabled`, `AdjustStepType` + `GetAdjustStepIsDistance` / `SetAdjustStepIsDistance`, `GetAdjustStepIsPercent` / `SetAdjustStepIsPercent`, `RoughStock`, `FinishDirection`, `SafeDist`, `CheckWorkpiece` (`TLatheGrooveCheckWorkpiece`), `CompensOnCut`, `CompensOffCut` (`TLatheGrooveCompensCut`; visible only when `Passes` is not `lzpRoughOnly`) |
+| `ICamApiLatheCycleGrooveBackOff` | `BackOffType` + `GetBackOffIsDistance` / `SetBackOffIsDistance`, `GetBackOffIsPercent` / `SetBackOffIsPercent` |
 | `ICamApiLatheCycleThread` | `ClearanceStock`, `ThreadForm` (`TLatheThreadForm`), `ThreadSequence` (`TLatheThreadSequence`) |
 | `ICamApiLatheCycleShapeThread` | `ClearanceStock`, `ThreadForm` (`TLatheShapeThreadForm`), `Roughing` (`TLatheShapeRoughing`), `Finishing` (`TLatheShapeFinishing`) — at least one of `Roughing.Enabled` / `Finishing.Enabled` must be `true` |
 
-Tagged unions: setting a discriminator property (`RoughStepType`, `DwellMode`, `…Measurement`,
-`BackOffType`, …) resets its value to the default; `Set…Is…(value)` switches the type and stores
-the value at once; `Get…Is…(out value, out status)` returns `true` with the value when that variant
-is active. The cycle helpers (`LatheCycleRoughingStepHelper`, `LatheCycleZigzagGrooveStepHelper`,
+Tagged unions: setting a discriminator property (`RoughStepType`, `DwellMode`, `CutFeedMeasurement`
+and the other `<Feed>Measurement`, `BackOffType`, …) resets its value to the default;
+`Set<Name>Is<Variant>(value, out status)` (for example `SetRoughStepIsDistance`) switches the type
+and stores the value at once; `Get<Name>Is<Variant>(out value, out status)` returns `true` with the
+value when that variant is active. The cycle helpers (`LatheCycleRoughingStepHelper`, `LatheCycleZigzagGrooveStepHelper`,
 `LatheCycleGrooveHelper`, `LatheCycleGrooveBackOffHelper`, `LatheCycleZigzagToolpathHelper`,
 `LatheCycleChipBreakingDwellHelper`, `LatheCycleCommonToolAnglesHelper`,
 `LatheCycleOverrideFeedsHelper`) return `(bool IsActive, … Value)` tuples from the getters and
@@ -1167,7 +1257,7 @@ throw from the setters.
 `TLatheRoughingCheckWorkpiece` (`Enabled`, `IgnoreGaps`), `TLatheRoughStep` (`ValueType`,
 `DistanceValue`, `CountValue`), `TLatheChipBreaking` (`Enabled`, `Length`),
 `TLatheGrooveCheckWorkpiece` (`Enabled`, `StartEntryAmount`), `TLatheGrooveCompensCut` (`Enabled`,
-`Length`), tool-angle records `TLatheToolAnglesOff` / `…WithoutPlunge` / `…Groove` (`Reserved`),
+`Length`), tool-angle records `TLatheToolAnglesOff` / `TLatheToolAnglesWithoutPlunge` / `TLatheToolAnglesGroove` (`Reserved`),
 `TLatheToolAnglesFlat` (`BackClearanceAngle`), `TLatheToolAnglesSteeply` (`FrontClearanceAngle`),
 `TLatheToolAnglesAll` (`BackClearanceAngle`, `FrontClearanceAngle`), `TLatheToolAnglesAbsolute`
 (`RestrictAngle1`, `RestrictAngle2`), `TLatheThreadLead` (`LeadType`, `DistanceValue`,
@@ -1485,8 +1575,8 @@ Item interfaces that are queried from `ICamApiModelItem`; each has a helper with
 | `ICamApiCurveModelItem` | `CurveModelItemHelper` | `Curve`, `GetCurve(lcs)`, `SupportedCurveTypes` (`TModelCurveTypeSet`) |
 | `ICamApiCurvesArrayModelItem` | `CurvesArrayModelItemHelper` | `GetCurveList(lcs)`, `SupportedCurveTypes` |
 | `ICamApiPointModelItem` / `ICamApiLineModelItem` / `ICamApiCoordinateItem` | `PointModelItemHelper` / `LineModelItemHelper` / `CoordinateItemHelper` | `Point` / `P1`, `P2` / `Axis` (`TST5DPoint`), `Coordinate` |
-| `ICamApiGeometryNodeBasedModelItem` | `GeometryNodeBasedModelItemHelper` | `GeometryNodeFullName`, `GeometryEntity`, `GeometryNodeDisplayPath` (path made of the names the geometry tree shows) |
-| `ICamApiGeometryGroupModelItem` | `GeometryGroupModelItemHelper` (`AsGeometryGroup()`) | An item that takes several geometry objects, one sub-item each (box around geometry, faces, curves, …): `SubItemCount`, `GetSubItem(i)` (answers to `ICamApiGeometryNodeBasedModelItem`), `RemoveSubItem(i)` (as the Delete button of the item window; the item is recalculated, references to the removed sub-item become invalid and later indexes shift down). `ICamApiModelItem.Clear` removes all sub-items |
+| `ICamApiGeometryNodeBasedModelItem` | `GeometryNodeBasedModelItemHelper` | `GeometryNodeFullName`, `GeometryEntity` (helper `GeometryEntity()`), `GeometryNodeDisplayPath` (path made of the names the geometry tree shows; helper `GetGeometryNodeDisplayPath()`) |
+| `ICamApiGeometryGroupModelItem` | `GeometryGroupModelItemHelper` (`AsGeometryGroup()`) | An item that takes several geometry objects, one sub-item each (box around geometry, faces, curves, …): `SubItemCount`, `GetSubItem(i)` (answers to `ICamApiGeometryNodeBasedModelItem`), `RemoveSubItem(i)` (as the Delete button of the item window; the item is recalculated, references to the removed sub-item become invalid and later indexes shift down); helpers `GetSubItemCount()`, `GetSubItem(i)`, `GetSubItems()`, `RemoveSubItem(i)`. `ICamApiModelItem.Clear` removes all sub-items |
 | `ICamApiLinkModelItem` | `LinkModelItemHelper` | `IsSimpleLink`, `LinkModelFormer` |
 | `ICamApiLcsModelItem` / `ICamApiTwoPointsModelItem` | `LcsModelItemHelper` / `TwoPointsModelItemHelper` | See [primitives](#reading-a-primitive-back-after-the-user-edited-it) |
 | `ICamApiModelItemReference` / `ICamApiEmptyWorkpieceModelItem` | `ModelItemReferenceHelper` / `EmptyWorkpieceModelItemHelper` | `RefType()`, `Stock` / `Stock` |
@@ -1594,10 +1684,11 @@ values fail). `TModelFormerBaseSurfaceProjectMethod`: `mfbspmUVDomain`, `mfbspmN
 ### Pick and Place, Point Welding
 
 `ICamApiModelFormerWithPnPItems` (point Pick and Place operation; helper
-`ModelFormerWithPnPItemsHelper`, narrow with `AsInstanceOf<…>()`): `AddMoveItemBefore(item)`,
-`AddMoveItemAfter(item)`, `DeleteMovePointItem(item)`, `ClearMovePointItems()`, `StartItem`,
-`PickItem`, `PlaceItem`, `EndItem` (helpers `GetStartItem()` …), `MoveItemCount`, `GetMoveItem(i)`;
-helper `MoveItems()`. Items (helper `PnPModelItemsHelper`):
+`ModelFormerWithPnPItemsHelper`, narrow with `AsInstanceOf<ICamApiModelFormerWithPnPItems>()`):
+`AddMoveItemBefore(item)`, `AddMoveItemAfter(item)`, `DeleteMovePointItem(item)`, `ClearMovePointItems()`,
+`StartItem`, `PickItem`, `PlaceItem`, `EndItem` (helpers `GetStartItem()`, `GetPickItem()`,
+`GetPlaceItem()`, `GetEndItem()`), `MoveItemCount` (helper `GetMoveItemCount()`), `GetMoveItem(i)`;
+helper `MoveItems()` enumerates the move points. Items (helper `PnPModelItemsHelper`):
 
 | Item | Members |
 |---|---|
@@ -1614,13 +1705,16 @@ helper `MoveItems()`. Items (helper `PnPModelItemsHelper`):
 `TModelFormerPnPAxesMode`: `pnpAxesCustom`, `pnpAxesInherited`.
 
 `ICamApiModelFormerWithPointWeldingItems` (Point Welding operation; helper
-`ModelFormerWithPointWeldingItemsHelper`): `AddMoveItemBefore/After(item)`,
-`AddWeldItemBefore/After(item)`, `DeleteItem(item)` (auto-created sub-points cannot be deleted),
-`ClearItems()`, `MoveItemCount` / `GetMoveItem(i)`, `WeldItemCount` / `GetWeldItem(i)`; helpers
-`MoveItems()`, `WeldItems()`. Template properties for the auto-created clearance / engage / retract
-sub-points — `ClearancePosType`, `ClearanceLength`, `ClearanceAngle`, `ClearanceMotionType`, the
-same four for `Engage…` and `Retract…`, and `FixVX` — are **read when a weld point is created**;
-changing them later does not update existing weld points.
+`ModelFormerWithPointWeldingItemsHelper`): `AddMoveItemBefore(item)`, `AddMoveItemAfter(item)`,
+`AddWeldItemBefore(item)`, `AddWeldItemAfter(item)`, `DeleteItem(item)` (auto-created sub-points cannot
+be deleted), `ClearItems()`, `MoveItemCount` / `GetMoveItem(i)`, `WeldItemCount` / `GetWeldItem(i)`
+(helpers `GetMoveItemCount()`, `GetWeldItemCount()`); helpers `MoveItems()`, `WeldItems()`. Template
+properties for the auto-created clearance / engage / retract sub-points — `ClearancePosType`,
+`ClearanceLength`, `ClearanceAngle`, `ClearanceMotionType`, `EngagePosType`, `EngageLength`,
+`EngageAngle`, `EngageMotionType`, `RetractPosType`, `RetractLength`, `RetractAngle`,
+`RetractMotionType`, and `FixVX` (template Use6D flag), each with a getter/setter pair in the helper —
+are **read when a weld point is created**; changing them later does not update existing weld points.
+The auto-created sub-points themselves are not exposed.
 `ICamApiPointWeldingMoveItem` and `ICamApiPointWeldingWeldItem` share the members `Matrix`,
 `PositionType`, `PosLength`, `PosAngle` (degrees), `MotionType`, `Use6D`, `FixVector`,
 `PointEnabled`, `FlipA1`, `FlipA3`, `FlipA5` (setting a flip recalculates the robot axes of the
@@ -1977,13 +2071,17 @@ Etalons — trees of typed data nodes that automated tests record and compare �
 | `ICamApiMakeCncDotnetSettings` | `CAMAPI_NCMaker` | `6d8c69c9-9d81-4d5b-8929-9c6b14863c7d` |
 | `ICamApiMakeCncSppxSettings` | `CAMAPI_NCMaker` | `5d1ea41a-0b6e-4be3-ba5d-1352b8d0df52` |
 | `ICamApiNCMakerCLDataInfo` | `CAMAPI_NCMaker` | `9620FC4F-DAAB-4019-BEB0-BD4D2540A6C7` |
+| `ICamApiNCMakerOperationsList` | `CAMAPI_NCMaker` | `B7FD99E2-2B46-448D-A1F9-20EE1E08F916` |
 | `ICamApiNCGenerationResults` | `CAMAPI_NCMaker` | `A92BD109-8D9D-42D0-9E4B-523E006C1F9C` |
 | `IExtensionNCFilesExporter` | `CAMAPI_NCMaker` | `21b42ef5-e79c-41e3-b9b3-ba5be0d083d5` |
 | `ICamApiSimulator` | `CAMAPI_Simulator` | `af46b3b9-0dc7-4780-96d2-1b146e058330` |
 | `ICamApiSimulationTolerances` | `CAMAPI_Simulator` | `1c505c45-88c3-49b9-b440-1cabe55d04ab` |
+| `ICamApiSimulationObjectTolerance` | `CAMAPI_Simulator` | `9d5d45b2-4bfa-471c-ab03-0577869e62cb` |
 | `ICamApiMcdChannel` | `CAMAPI_Simulator` | `81431142-d7ab-4082-a9e7-f62f5d339d73` |
 | `ICamApiHandlerSimulatorStarted` | `CAMAPI_Simulator` | `88e978cd-0c22-4ad8-9f0d-f168f702018d` |
 | `ICamApiHandlerSimulatorStopped` | `CAMAPI_Simulator` | `beed7ee7-a2e4-4994-b0be-da0d8df6f3a9` |
+| `ICamApiHandlerSimulatorStoppedWithReason` | `CAMAPI_Simulator` | `95fa0910-5c33-4f75-a06b-aa068a2150ad` |
+| `ICamApiHandlerSimulatorCursorMoved` | `CAMAPI_Simulator` | `04bef5d1-87e7-42dc-a064-cab4285faa53` |
 | `ICamApiCLDReceiver` | `CAMAPI_MCDFormerTypes` | `d947e098-92b6-4bac-9ca5-e3914cbf7904` |
 | `ICamApiMachineCLDReceiver` | `CAMAPI_MCDFormerTypes` | `58744ef8-5ae5-44c7-9600-e11b671ee5a7` |
 | `ICamApiHandlerApplicationMachineCLDataRequested` | `CAMAPI_MCDFormerTypes` | `9c1f0d5e-6b3a-4d82-a4e7-2f5c8b0d71a4` |
@@ -1993,6 +2091,8 @@ Etalons — trees of typed data nodes that automated tests record and compare �
 | `ICamApiModelFormerWithBoxPrimitives` | `CAMAPI_ModelFormerTypes` | `44c3cba3-db9a-4e76-83b8-3b534a77319a` |
 | `ICamApiModelFormerWithCylinderPrimitives` | `CAMAPI_ModelFormerTypes` | `da1be712-3084-4e7d-afc3-32184bf01dc8` |
 | `ICamApiTwoPointsModelItem` | `CAMAPI_ModelFormerTypes` | `5b51e552-13fa-4829-bd28-051d80a5b8e4` |
+| `ICamApiHoleModelItem` | `CAMAPI_ModelFormerTypes` | `5e5012f6-2a20-45fd-9174-2a0f676397e8` |
+| `ICamApiHoleThread` | `CAMAPI_ModelFormerTypes` | `390d64c0-4df5-4b1c-940e-41c1b1543cf2` |
 | `ICamApiModelFormerWithLatheContouringItems` | `CAMAPI_ModelFormerLatheTypes` | `740c8524-397e-4f5f-93c3-7becca5dcf47` |
 | `ICamApiTechOperation` | `CAMAPI_TechOperation` | `c0384d7a-9e7c-4867-87aa-42642af3186c` |
 | `ICamApiTechOperationSolver` | `CAMAPI_TechOperation` | `4559efd1-f631-451f-b5e7-d6f6a66f7acb` |

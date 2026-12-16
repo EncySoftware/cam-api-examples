@@ -6,6 +6,8 @@ The job assignment of a probing operation (measuring cycles) is a tree of probin
 
 > **IPC:** external processes use the mirror `ICamIpcModelFormerWithProbingItems` — see [ipc/nc-simulation.md](../ipc/nc-simulation.md).
 
+> **Raw access:** no probing member has a `ResultStatus` parameter. A helper `GetX()` / `SetX(v)` reads or writes the IDL property `X` (`GetActionsCount()` → `ActionsCount`, `SetCaption(v)` → `Caption`); every other helper calls the IDL method of the same name, except the enumerators `EnumerateProbingItems()` and `EnumerateCustomProbingActions()`, which exist only in the helpers.
+
 ---
 
 ## Getting ICamApiModelFormerWithProbingItems
@@ -106,7 +108,7 @@ probingMfCom.Clear();
 
 #### ICamApiProbingModelItemIterator — raw traversal
 
-`GetItems()` (no helper of its own; use `InvokeAndWrap(f => f.GetItems())`) returns a cursor-style iterator starting at the first root-level item. `ProbingModelItemIteratorHelper.AsEnumerable()` turns it into the same depth-first sequence `EnumerateProbingItems()` produces.
+`GetItems()` (no helper of its own; use `InvokeAndWrap(f => f.GetItems())`) returns a cursor-style iterator starting at the first root-level item. `ProbingModelItemIteratorHelper.AsEnumerable()` resets it and walks the tree depth-first like `EnumerateProbingItems()`, with the same disposal of the yielded wrappers, but it does not skip nil items: an empty tree yields one wrapper whose `.IsNull` is `true`.
 
 | Method | Description |
 |---|---|
@@ -137,7 +139,7 @@ Base interface for every item in the probing tree (cycle, movement, group, etc.)
 | `GetXMLTypeName()` | XML type name string (e.g. `"TSingleSurfProbingCycle"`, `"TGroupProbingItem"`) — quick type identification without touching `XMLProp` |
 | `InvokeAndWrap(i => i.XMLProp)` | `IST_XMLPropPointer` with all type-specific parameters (e.g. `CycleCaption`, tolerances, geometry settings); changes written there are immediately reflected in the CAM model. No dedicated helper — see [XMLProp Access](#xmlprop-access-low-level) |
 
-> **QI dispatch pattern:** all typed cycle interfaces are obtained from `ICamApiProbingModelItem` via `AsInstanceOf<T>()`. Each one is available only on items whose XML type inherits from the matching type (`ICamApiProbingCycle` — from `TProbingCycle`, `ICamApiSurfaceProbingCycle` — from `TSingleSurfProbingCycle`, …). The host checks `XMLProp.IsInheritFrom('T<XMLTypeName>')` internally and returns `E_NOINTERFACE` if the type doesn't match, so `AsInstanceOf<T>()` returns `null`.
+> **QI dispatch pattern:** all typed cycle interfaces are obtained from `ICamApiProbingModelItem` via `AsInstanceOf<T>()`. Each one is available only on items whose XML type inherits from the matching type (`ICamApiProbingCycle` — from `TProbingCycle`, `ICamApiSurfaceProbingCycle` — from `TSingleSurfProbingCycle`, …). On any other item the query for the interface fails and `AsInstanceOf<T>()` returns `null`.
 
 ```csharp
 using var itemCom = probingMfCom.GetSelectedItem();
@@ -173,21 +175,21 @@ Available on all items whose XML type inherits from `TProbingCycle` (not on move
 
 ### TProbingTransition values
 
-| Value | Meaning |
-|---|---|
-| `ptDefault` | Default transition |
-| `ptShort` | Short transition |
-| `ptOrtho` | Orthogonal transition |
-| `ptSafeDist` | Safe distance transition |
-| `ptSafeSurf` | Safe surface transition |
+| Value | Integer | Meaning |
+|---|---|---|
+| `ptDefault` | 0 | Default transition |
+| `ptShort` | 1 | Short transition |
+| `ptOrtho` | 2 | Orthogonal transition |
+| `ptSafeDist` | 3 | Safe distance transition |
+| `ptSafeSurf` | 4 | Safe surface transition |
 
 ### TProbingFeed values
 
-| Value | Meaning |
-|---|---|
-| `pfRapid` | Rapid feed |
-| `pfNonProtected` | Non-protected (long transition) |
-| `pfProtected` | Protected (short transition) |
+| Value | Integer | Meaning |
+|---|---|---|
+| `pfRapid` | 0 | Rapid feed |
+| `pfNonProtected` | 1 | Non-protected (long transition) |
+| `pfProtected` | 2 | Protected (short transition) |
 
 ```csharp
 using var cycleCom = itemCom.AsInstanceOf<ICamApiProbingCycle>()!;
@@ -202,7 +204,7 @@ cycleCom.SetFeed(TProbingFeed.pfProtected);
 
 Each typed Add* method returns the geometry interface directly. All geometry interfaces are also obtainable via `AsInstanceOf<T>()` from `ICamApiProbingModelItem`. Points and vectors are `TST3DPoint` (fields `X`, `Y`, `Z`), points in world coordinates.
 
-**Geometry items.** Every geometry interface also has `Set…GeometryItem(fullName)` methods that bind a side or wall of the cycle to a geometry entity of the model. `fullName` is the model-tree full path of the geometry entity (the `FullName` of its geometry tree node). These are write-only — there is no getter.
+**Geometry items.** Every geometry interface except NC action and frame output also has `Set…GeometryItem(fullName)` methods that bind a side or wall of the cycle to a geometry entity of the model. `fullName` is the model-tree full path of the geometry entity: `ICAMAPIGeometryTreeNode.FullName` of its geometry tree node (helper `FullName()`, see [geometry.md](geometry.md)). These are write-only — there is no getter.
 
 ### ICamApiSurfaceProbingCycle (`TSingleSurfProbingCycle`)
 
@@ -406,12 +408,12 @@ Activates a work coordinate system (WCS) offset after probing.
 
 **TProbingWcsOffsetMode values:**
 
-| Value | Meaning |
-|---|---|
-| `pwomGlobal` | Global WCS (no explicit CS number) |
-| `pwomOneWCS` | Explicit WCS number (`CSNumber` specifies the register) |
-| `pwomParametrical` | Parametrical WCS (`CSNumber` is a parameter reference) |
-| `pwomLocalCS` | Local coordinate system |
+| Value | Integer | Meaning |
+|---|---|---|
+| `pwomGlobal` | 0 | Global WCS (no explicit CS number) |
+| `pwomOneWCS` | 1 | Explicit WCS number (`CSNumber` specifies the register, e.g. 54) |
+| `pwomParametrical` | 2 | Parametrical WCS (`CSNumber` is a parameter reference) |
+| `pwomLocalCS` | 3 | Local coordinate system |
 
 ### ICamApiCalibrateToolProbeProbingAction / ICamApiCalibratePartProbeProbingAction
 

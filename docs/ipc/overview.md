@@ -32,6 +32,7 @@ CAMIPC is the inter-process API for standalone .NET/C++ applications that commun
 | Simulation scene | [ipc/simulation-scene.md](simulation-scene.md) |
 | Application, Logger, XmlProp | [ipc/application.md](application.md) |
 | UI (viewport, Prime) | [ipc/ui.md](ui.md) |
+| UI automation | [ipc/ui-automation.md](ui-automation.md) |
 | Clouds, Tests, PLM | [ipc/extra.md](extra.md) |
 | Macros — record & save over IPC | [ipc/macros.md](macros.md) |
 | COM lifetime (.NET) | [general/com-lifetime.md](../general/com-lifetime.md) |

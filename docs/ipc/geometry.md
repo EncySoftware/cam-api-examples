@@ -103,7 +103,9 @@ Some IPC members have no context and report a refusal by throwing — for exampl
 | `ICamApiAbstractCurveList` | `ICamIpcAbstractCurveList` |
 | `TCamApiSurfaceKind` (`skOther`, `skPlanar`, …) | `TCamIpcSurfaceKind` (`skIpcOther`, `skIpcPlanar`, …) |
 
-No IPC counterpart: `ICamApiImportedGeometryEntity`, `ICamApiFacesToTriangulatedFilesConverter`, the etalon interfaces, `ICAMAPIGeometryObjectsVO`, `ICamApiGeomPicker` and the node popup extension interfaces. `ICamIpcGeometryModelForm` exists but has no members.
+No IPC counterpart: `ICamApiImportedGeometryEntity`, `ICamApiFacesToTriangulatedFilesConverter`, the etalon interfaces, `ICAMAPIGeometryObjectsVO`, `ICamApiGeomPicker`, the node popup extension interfaces, and the point snapper (`ICamApiPointSnapper`, `ICamApiPoint3DList`). `ICamIpcGeometryModelForm` exists but has no members.
+
+The IPC helper set is smaller than the CAMAPI one: the sections below name the helpers that exist; everything else is called raw through `Invoke`.
 
 ---
 
@@ -121,7 +123,7 @@ Key differences:
 | `CreateFacesToTriangulatedFilesConverter()` | *(not present)* | CAMAPI-only |
 | `CreateTurnGeneratrixExtractor()` | `CreateTurnGeneratrixExtractor()` | Unchanged — no context needed |
 
-No member of the CAMIPC interfaces covered here returns an `ICamIpcGeomLibrary`; an IPC client works with the project's model and importer — `projectCom.GeomModel()` and `projectCom.GeomImporter()`.
+No CAMIPC member returns an `ICamIpcGeomLibrary`, and there are no IPC helpers for it; an IPC client works with the project's model and importer — `projectCom.GeomModel()` and `projectCom.GeomImporter()`.
 
 ---
 
@@ -149,7 +151,7 @@ Mirrors `ICAMAPIGeometryModel`. Obtained from the project: `projectCom.GeomModel
 
 Methods that are **identical** between CAMAPI and CAMIPC: `DeselectAll()`.
 
-Properties `RootNode` and `ActiveNode` (RW) have the same semantics; helpers `ActiveNode()` and `SetActiveNode(nodeCom)` (throws if the node is not a folder). `GetFaceListOfSelected` and `SaveToEtalonReceiver` are **not present** on `ICamIpcGeometryModel`.
+Properties `RootNode` and `ActiveNode` (RW) have the same semantics; helpers `ActiveNode()` and `SetActiveNode(nodeCom)` (throws if the node is not a folder) — `RootNode` has no IPC helper. `GetFaceListOfSelected` and `SaveToEtalonReceiver` are **not present** on `ICamIpcGeometryModel`.
 
 `AddScadDrawing` creates a SCAD drawing with one plane under `parent` (null means the model root) and returns its node; `AsScadModel(ctx)` of that node gives the SCAD model (`IScadIpcModel`).
 
@@ -193,11 +195,11 @@ Differences:
 
 | CAMAPI | CAMIPC |
 |---|---|
-| `GetParamName(i, out status)`, `GetParamValue`, `GetParamType`, `AddParam(…, out status)`, `DeleteParam(name, out status)` | No status and no context: they throw on a refusal (a reserved or system parameter) |
+| `GetParamName(i, out status)`, `GetParamValue`, `GetParamType`, `AddParam(…, out status)`, `DeleteParam(name, out status)` | No status and no context. `AddParam` throws when the name is reserved for system use; `DeleteParam` throws on a system parameter and returns false when the parameter is not found |
 | `SetDisplayName(value, out status)`, `MoveTo(folder, asCopy, out status)` | No status: throw when the name is taken by a sibling / the move is not allowed |
 | `GetDrawingFolder(out status)` | `GetDrawingFolder(ref ctx)` |
-| `AsCadModel(out status)` → `ICadApiModel` | `GetCadApiModel(ref ctx)` → `ICadIpcModel` — see [`cad.md`](cad.md) |
-| `AsScadModel(out status)` → `IScadApiModel` | `AsScadModel(ref ctx)` → `IScadIpcModel` |
+| `AsCadModel(out status)` → `ICadApiModel` | `GetCadApiModel(ref ctx)` → `ICadIpcModel`, helper `nodeCom.GetCadApiModel()` from CADIPC.DotnetHelper — see [`cad.md`](cad.md) |
+| `AsScadModel(out status)` → `IScadApiModel` | `AsScadModel(ref ctx)` → `IScadIpcModel` (no helper) |
 | `AsNesting(out status)` → `ICamApiNesting` | `AsNesting(ref ctx)` → `ICamIpcNesting` |
 
 Helper class `GeometryTreeNodeHelper`: `Name()`, `DisplayName()`, `SetDisplayName(v)`, `FullName()`, `Selected()`/`SetSelected(v)`, `Visible()`/`SetVisible(v)`, `Parent()`, `Child()`, `Sibling()`, `GeometryEntity()`, `DoubleNormal()`/`SetDoubleNormal(v)`, `VisTol()`/`SetVisTol(v)`, `VisMeshU()`/`SetVisMeshU(v)`, `VisMeshV()`/`SetVisMeshV(v)`, `ParamsCount()`, `GetParamName(i)`, `GetParamValue(i)`, `GetParamType(i)`, `AddParam(name, type, value)`, `DeleteParam(name)`, `MoveTo(targetFolderCom, asCopy = false)`, `GetDrawingFolder()`, `EnumerateChildren()` (each item is disposed by the enumerator — do not dispose it yourself). `NestingHelper.AsNesting()` gives the nesting of the node.
@@ -235,6 +237,17 @@ The specialised entity interfaces exist in IPC form with the same typed properti
 | `ICamIpcCurveGeometryEntity` | `Curve` | `ICamIpcCurve` |
 | `ICamIpcPmiGeometryEntity` | `Pmi`, `PlaneMatrix`, … | see [§15](#15-icamipcpmigeometryentity--pmi-annotations) |
 
+`Matrix`, `Face` and `Curve` have no IPC helpers — read them inside `Invoke`:
+
+```csharp
+using var faceEntityCom = entityCom.AsInstanceOf<ICamIpcFaceGeometryEntity>();
+if (faceEntityCom != null)
+{
+    using var faceCom = faceEntityCom.InvokeAndWrap(e => e.Face);   // ComWrapper<ICamIpcFace>
+    var kind = faceCom.SurfaceKind();
+}
+```
+
 `ICamApiImportedGeometryEntity` (imported folder metadata) has no IPC counterpart.
 
 ---
@@ -247,7 +260,7 @@ All members are identical to the CAMAPI equivalents described in [`../api/geomet
 
 `ICamIpcFaceList.GetMesh` has the same four parameters (`i`, `tol`, `holeCappingSize`, `fromThread`) as `ICamApiFaceList.GetMesh`.
 
-Helpers: `FaceHelper.GetLoops()`, `LoopHelper.GetCoEdges()`, `CoEdgeIteratorHelper.AsEnumerable()`, `CoEdgeHelper.Orientation()` / `Edge()`, `EdgeHelper.StartPoint()` / `EndPoint()` / `Length()`, `FaceListHelper.Count()` / `Face(i)`.
+Helpers: `FaceHelper.GetLoops()`, `LoopHelper.GetCoEdges()`, `CoEdgeIteratorHelper.AsEnumerable()`, `CoEdgeHelper.Orientation()` / `Edge()`, `EdgeHelper.StartPoint()` / `EndPoint()` / `Length()`, `FaceListHelper.Count()` / `Face(i)`. The rest — `ICamIpcFace.GetFirstLoop`, `GetMesh`, `GetNurbsForm`, `Orientation`, `IsCylindricalHole`; `ICamIpcLoop.IsOuter`, `GetNext`, `GetNurbsForm`; `ICamIpcCoEdge.Geometry`; `ICamIpcFaceList.GetMesh`; every member of `ICamIpcSurfaceCurve` — has no IPC helper: call it inside `Invoke`.
 
 ### Analytic surface recognition and edges
 
@@ -302,11 +315,17 @@ Same properties and methods as `ICamApiCurve` (`QntP`, `KnotPoint[i]`, `TMin`, `
 | `FindNearestPoint` | present | **not present** in IPC |
 | `Inverse()` | present | **not present** in IPC |
 
-`ICamIpcCurve` has no `GetInstanceId()`.
+`ICamIpcCurve` has no `GetInstanceId()`. There is no IPC `CurveHelper`: read the curve inside `Invoke`.
+
+```csharp
+// curveCom is a ComWrapper<ICamIpcCurve>, e.g. from ICamIpcCurveGeometryEntity.Curve
+var (tMin, tMax, length) = curveCom.Invoke(c => (c.TMin, c.TMax, c.FullLen));
+var startPoint = curveCom.Invoke(c => c.Get_Point(c.TMin));
+```
 
 ### ICamIpcAbstractCurveReceiver
 
-Methods `StartCurve3D`, `StopCurve`, `CutTo3D` all take an additional `ref TExecuteContext` because the receiver implementation lives in the out-of-process extension and each call crosses the IPC boundary.
+Methods `StartCurve3D`, `StopCurve`, `CutTo3D` all take an additional `ref TExecuteContext` because the receiver implementation lives in the out-of-process extension and each call crosses the IPC boundary. The interface also declares `GetInstanceId()`, so a class implementing it must implement that method too (the same holds for `ICamIpcCurveArcsReceiver`).
 
 ### ICamIpcCurveArcsReceiver
 
@@ -314,11 +333,11 @@ Methods `StartCurve3D`, `StopCurve`, `CutTo3D` all take an additional `ref TExec
 
 ### ICamIpcAbstractCurve and ICamIpcAbstractNurbsCurve
 
-`GetNurbsForm` takes `ref ctx`. `ICamIpcAbstractNurbsCurve` has the same indexed properties as `ICamApiAbstractNurbsCurve` (`Degree`, `Is3d`, `IsRational`, `KnotCount`, `Knot[i]`, `CPCount`, `CP[i]`, `CW[i]`), plus `GetInstanceId()`. `ICamIpcAbstractCurveList` (`Count`, `Curve[i]`) adds `GetInstanceId()`.
+`GetNurbsForm` takes `ref ctx`. `ICamIpcAbstractNurbsCurve` has the same indexed properties as `ICamApiAbstractNurbsCurve` (`Degree`, `Is3d`, `IsRational`, `KnotCount`, `Knot[i]`, `CPCount`, `CP[i]`, `CW[i]`), plus `GetInstanceId()`. `ICamIpcAbstractCurveList` (`Count`, `Curve[i]`) adds `GetInstanceId()`. No IPC helpers.
 
 ### ICamIpcCurve5D
 
-Identical to `ICamApiCurve5D`: `Get_Point5D(t)` with no context parameter, and no `GetInstanceId()`.
+Identical to `ICamApiCurve5D`: `Get_Point5D(t)` with no context parameter, and no `GetInstanceId()`. No IPC helper.
 
 ---
 
@@ -326,7 +345,13 @@ Identical to `ICamApiCurve5D`: `Get_Point5D(t)` with no context parameter, and n
 
 Same five methods as `ICamApiMesh` (`GetVertexCount`, `GetTriangleCount`, `GetVertex`, `GetTriangle`, `GetTriangleNormal`), plus `GetInstanceId()`. No context parameter on any method.
 
-`ICamIpcMeshList` (`Count`, `Mesh[i]`) has no `GetInstanceId()`.
+`ICamIpcMeshList` (`Count`, `Mesh[i]`) has no `GetInstanceId()`. Neither has an IPC helper — call the methods inside `Invoke`:
+
+```csharp
+// faceCom is a ComWrapper<ICamIpcFace>
+using var meshCom = faceCom.InvokeAndWrap(f => f.GetMesh(0.05));
+int triangleCount = meshCom.Invoke(m => m.GetTriangleCount());
+```
 
 ---
 
@@ -350,6 +375,20 @@ The list of the project is `ICamIpcProject.CoordinateSystems`. Same management A
 `Add` checks the matrix the same way as `Matrix` above; nothing is added when it fails.
 
 Property name difference: CAMAPI uses `GetActive` (property getter named `GetActive`), CAMIPC uses `Active`.
+
+There are no IPC helpers for coordinate systems (and no `projectCom.CoordinateSystems()` helper): read the project property and call the list inside `Invoke`.
+
+```csharp
+// projectCom is a ComWrapper<ICamIpcProject>
+using var listCsCom = projectCom.InvokeAndWrap(p => p.CoordinateSystems);
+var matrix = MatrixHelper.Identity();
+matrix.vT = new TST3DPoint { X = 0, Y = 0, Z = 50 };
+using var csCom = listCsCom.InvokeAndWrap(list =>
+{
+    var ctx = new TExecuteContext();
+    return (list.Add("MyCS", matrix, "", ref ctx), ctx.ResultStatus);   // throws on rsError
+});
+```
 
 ---
 
@@ -376,7 +415,7 @@ Example: [`../../ApplicationNet/GeometryImporter/project/main/MainWindow.xaml.cs
 
 ## 12. ICamIpcTurnGeneratrixExtractor — lathe generatrix
 
-IPC mirror of `ICMAPITurnGeneratrixExtractor`, obtained from `ICamIpcGeomLibrary.CreateTurnGeneratrixExtractor()` (no context parameter on the factory method itself).
+IPC mirror of `ICMAPITurnGeneratrixExtractor`, obtained from `ICamIpcGeomLibrary.CreateTurnGeneratrixExtractor()` (no context parameter on the factory method itself). No CAMIPC member returns the library ([§2](#2-icamipcgeomlibrary--factory)), and there are no IPC helpers for the extractor.
 
 The IPC version differs in:
 
@@ -503,7 +542,7 @@ did not start the run in time).
 ## 15. ICamIpcPmiGeometryEntity — PMI annotations
 
 IPC mirror of `ICamApiPmiGeometryEntity` ([`../api/geometry.md`](../api/geometry.md#icamapipmigeometryentity-etpmi)): the geometry entity of a PMI annotation or a thread
-of an imported model (`etPmi`). Cast the entity — helper `entityCom.AsPmiGeometryEntity()`.
+of an imported model (`etPmi`). Cast the entity — helper `entityCom.AsPmiGeometryEntity()`. The annotations themselves over IPC: [`pmi.md`](pmi.md).
 
 - `ICamIpcPmiGeometryEntity` — `Pmi` (`ICamIpcPmi`), `PlaneMatrix`, `CurveCount`,
   `GetCurve(i, ctx)` → `ICamIpcCurve`, `TextCount`, `GetText(i, ctx)` → `ICamIpcPmiDrawnText`,

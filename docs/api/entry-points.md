@@ -22,6 +22,7 @@ The role interfaces an extension implements (its *entry points*) and the context
 [Entry points](#entry-points) ·
 [IExtensionMacroBuilder](#iextensionmacrobuilder--adding-a-macro-language) ·
 [IExtensionLogger](#iextensionlogger) ·
+[License check inside an assembly](#license-check-inside-an-assembly) ·
 [Enumerations](#enumerations) ·
 [Tech solvers](#tech-solvers-camapitechsolvers)
 
@@ -196,7 +197,7 @@ managerCom.SetFieldInherited(
 
 #### `GetLibraryStorages`
 
-Returns a list of `TStorageType` values representing the storage tiers in which the library has non-inherited (explicitly set) values.
+Returns an `IListInteger*` of the `TStorageType` ordinals of the storage tiers in which the library has non-inherited (explicitly set) values.
 
 ```csharp
 using var storagesCom = managerCom.GetLibraryStorages(libraryPath);
@@ -700,6 +701,12 @@ string version = managerCom.ApiVersion();
 `IExtensionOperationSolver` is an empty interface kept for compatibility with old versions of the
 API; a toolpath solver implements `ICamApiTechOperationSolver`.
 
+`IExtensionLibrary` — a library with its extensions: `Info` (`IExtensionLibraryInfo*`) and `Extensions`
+(`IListExtension*`), helper `ExtensionLibraryHelper.Info()` / `Extensions()`. `IExtensionLibraryLoader` describes
+how extension libraries are loaded: `IsLibraryLoaded(LibraryPath)`, `Load(LibraryPath, out ret)` →
+`IExtensionFactory*`, `ClearReferences(LibraryPath)`, `Unload(LibraryPath, out ret)`. No `IExtensionManager`
+member returns either of them.
+
 ---
 
 ## Entry points
@@ -733,6 +740,13 @@ A dash means no example in this repository ships one; `model_former_items` and `
 are the group ids the API names. To write a settings file without guessing keys, build it with
 [`CreateLibrarySettings` / `CreateExtensionTypeInfo`](#settings-files-of-a-library).
 
+**Parameters ENCY passes.** Wrap a COM object that arrives as a parameter of an entry-point method —
+a context, a project, a receiver — with `ComWrapper.Adopt(parameter)`: it releases the RCW the
+parameter came in, so the object lives exactly as long as the wrapper; do not use the parameter
+afterwards. Read the objects a context holds through the wrapper
+(`contextCom.InvokeAndWrap(c => c.TechOperation)`) and dispose them before the method returns,
+unless the extension keeps them on purpose.
+
 ### Type-info fields
 
 Only five descriptions carry fields of their own; the other `IExtensionTypeInfo…` interfaces are
@@ -761,7 +775,8 @@ if (!utilityCom.IsNull)
 
 `OnSCInitializing()` → `TResultStatus` is called when ENCY is initializing, `OnSCFinalizing()` →
 `TResultStatus` when it is finalizing. No context is passed: `SystemExtensionFactory.GetApplication()`
-returns the running `ICamApiApplication` through `ICamApiApplicationSingleton`.
+returns the running `ICamApiApplication` through
+[`ICamApiApplicationSingleton`](application.md#icamapiapplicationsingleton).
 
 ### IExtensionUtility / IExtensionUtilityRunner
 
@@ -802,7 +817,22 @@ An item has `Name` (unique), `Caption` (empty — separator) and `Enabled`, all 
 public void Build(IExtensionOperationPopupBuildContext context, out TResultStatus resultStatus)
 {
     resultStatus = default;
-    context.OperationPopup.AddItem("my_action", "My action", true, new MyClickHandler(), out resultStatus);
+    try
+    {
+        using var contextCom = ComWrapper.Adopt(context);
+        using var popupCom = contextCom.InvokeAndWrap(c => c.OperationPopup);
+        popupCom.Invoke(popup =>
+        {
+            // MyClickHandler implements ICamApiTechnologyFormOperationPopupItemOnClicked
+            popup.AddItem("my_action", "My action", true, new MyClickHandler(), out var status);
+            return status;   // Invoke throws on rsError
+        });
+    }
+    catch (Exception e)
+    {
+        resultStatus.Code = TResultStatusCode.rsError;
+        resultStatus.Description = e.Message;
+    }
 }
 ```
 
@@ -838,7 +868,7 @@ public class MyToolsListPopup : IExtension, IExtensionToolsListPopup
         resultStatus = default;
         try
         {
-            using var projectCom = ComWrapper.Create(activeProject);
+            using var projectCom = ComWrapper.Adopt(activeProject);
             // ... item itemIndex
         }
         catch (Exception e)
@@ -872,7 +902,32 @@ Examples: [`ExtensionProjectReportPopup.cs`](../../Technologist/Operation/Extens
 `ICamApiTechOperationProgressUpdateHandler`: `IsCancelled` (read-only) and
 `SetProgressStatus(ProgressStatus, ProgressPercent)` — the progress text and percent.
 
-Example: [`ExtensionOperationSimpleNet.cs`](../../Operation/ExtensionOperationSimpleNet/project/main/ExtensionOperationSimpleNet.cs).
+The commands `MakeWorkPath` emits are those of
+[`ICamApiCLDReceiver`](nc-simulation.md#icamapicldreceiver--toolpath-command-stream); the toolpath ends
+with the return from `MakeWorkPath`.
+
+The operation of the context (`ICamApiTechOperation`) takes handlers of the
+[operation events](project.md#operation-events) through
+`RegisterHandler(HandlerIdent, Handler, Events, out ResultStatus)` and
+`UnregisterHandler(HandlerIdent, out ResultStatus)`; the weld-seam example below registers its handler in
+`InitSolver` and removes it in `FinalizeSolver`. With `ICamApiHandlerTechOperationInitModelFormers` the
+solver gets `InitModelFormers(ModelFormer)` when ENCY initializes the models of the job assignment of the
+operation, and can declare there which model items the job assignment supports
+(`ICamApiModelFormer.MakeSupportedItems`).
+
+Examples:
+
+- [`ExtensionOperationSimpleNet.cs`](../../Operation/ExtensionOperationSimpleNet/project/main/ExtensionOperationSimpleNet.cs) — the
+  minimal solver: a rectangle or a circle by layers, from the parameters of the operation.
+- [`ExtensionOperationWeldSeamNet.cs`](../../Operation/ExtensionOperationWeldSeamNet/project/main/ExtensionOperationWeldSeamNet.cs)
+  ([README](../../Operation/ExtensionOperationWeldSeamNet/project/main/README.md)) — weld seams in the job
+  assignment of an extension operation: `InitSolver` registers an
+  `ICamApiHandlerTechOperationInitModelFormers` handler that gives the job assignment the **Weld seam** button
+  of the Welding 5D/6D operations, `FinalizeSolver` unregisters it, and `MakeWorkPath` reads the seams
+  (`ICamApiWeldSeamModelItem`, `ICamApiCurve5DModelItem`) and passes each along its curve. It also wraps every
+  parameter with `ComWrapper.Adopt` and keeps only the operation from `InitSolver` to `FinalizeSolver`; its
+  `ExtensionFactory` adds the description of the operation to `UserOperationsList.xml` in
+  `OnLibraryRegistered` and removes it in `OnLibraryUnRegistered`.
 
 ### IExtensionGeomCLDataConverter
 
@@ -1028,7 +1083,7 @@ public void SerializeToProject(ICamApiExtensionProjectSaveContext saveContext, o
     resultStatus = default;
     try
     {
-        using var context = ComWrapper.Create(saveContext);
+        using var context = ComWrapper.Adopt(saveContext);
         var (stream, fileName) = context.GetFileWriteStream("state.json", "manifest", TExtensionFileCompression.efcNormal);
         using (stream)
             JsonSerializer.Serialize(stream, _state);
@@ -1047,7 +1102,7 @@ public void DeserializeFromProject(ICamApiExtensionProjectLoadContext loadContex
     _state = new MyState(); // reset first
     try
     {
-        using var context = ComWrapper.Create(loadContext);
+        using var context = ComWrapper.Adopt(loadContext);
         var fileName = context.GetFileNameInSnapshot("manifest");
         if (fileName.Length == 0)
             return; // nothing saved: the defaults stay
@@ -1072,7 +1127,9 @@ source language. List them with `GetExtensionTypeInfos("library_builder")`, get 
 `Extension.LibraryBuilder.CSharp` — a C# project with one `*.csproj` and `*.cs` files, compiled
 without the .NET SDK installed; of the `*.csproj` only assembly references and compiler options are
 used, the CAMAPI SDK package is replaced with the API assemblies of this ENCY, and any other
-`PackageReference` or `ProjectReference` is reported as `ELB0006`.
+`PackageReference` or `ProjectReference` is reported as `ELB0006`. A project that references the SDK
+package gets the [license check](#license-check-inside-an-assembly) and its mark, as with the SDK
+package itself.
 
 | Interface | Members |
 |---|---|
@@ -1143,7 +1200,7 @@ interface.
 | `SetupEnvironment(languageSettings, out ret)` | Try to repair the environment so `CheckEnvironment` passes; no-op for languages needing no external tooling |
 | `AddCommand(data)` | Feed one recorded command (`ICamApiMacroCommandData`) into the builder |
 | `AddCommandSetDriveFaceItemProperties(OperationGuid, ItemCaption, AlternateFrontSide, AlternateStreamlines, StepAmount, StepMethod, CurvesDistribution, Stock, Faces, ItemPointer)` | Record a drive-face item property change. Separate from `AddCommand` because it carries a **string list** (`Faces`, `IListString*`), which the scalar command bag cannot hold. `StepMethod` and `CurvesDistribution` are integer ordinals of enums the API does not publish; `ItemPointer` identifies the edited item (0 — not provided) |
-| `AddCommandAddFixture(operationGuid, addType)` | Record an "add fixture" command (`TFixtureAddType`: `aftChuck` = 0, `aftVise` = 1, `aftClamp` = 2, `aftNode` = 3) |
+| `AddCommandAddFixture(operationGuid, addType)` | Record an "add fixture" command (`TFixtureAddType` of `CAMAPI.ModelFormerTypes`: `aftChuck` = 0, `aftVise` = 1, `aftClamp` = 2, `aftNode` = 3) |
 | `CreateMacro(context, mainSettings, languageSettings, out ret)` → `string` | Generate the macro **source** from the accumulated commands; returns its path. A new file each call — not yet runnable |
 | `Build(id, caption, description, macroPath, out ret)` → `string` | Compile the source into something ENCY can execute. Stateless |
 | `OpenInEditor(macroPath, context, out ret)` | Open the source for editing in whatever is native for the language (project folder in VS Code, host scripting IDE, …) |
@@ -1192,6 +1249,40 @@ loggerCom.Error("CLD receiver is null");
 
 ---
 
+## License check inside an assembly
+
+Starting with SDK 3.0.25 (dev builds: from 3.0.25-dev.1), `EncySoftware.CAMAPI.SDK.Net` compiles the
+file `CamApiLicenseCheck.cs` into every C# project on .NET 5 or later that references the package: a
+module initializer and the mark `[assembly: AssemblyMetadata("CamApiLicenseCheck", "1")]`. ENCY checks
+such an assembly starting with the nightly build 3.6.1-dev.18.
+
+When the assembly is loaded into the ENCY process — by the extension manager or by any other code,
+for example `Assembly.LoadFrom` in another extension — the initializer asks the extension manager to
+check the file of this assembly. The rules are those of loading an extension: the `*.license`
+sidecar, the SDK stamp, the right to run a paid extension (see
+[TExtensionLicenseStatus](#textensionlicensestatus)).
+
+| Where the assembly is loaded | What happens |
+|---|---|
+| ENCY, the check passes | The assembly works |
+| ENCY, the check refuses | The initializer throws `InvalidOperationException("<full assembly name>: <reason>")`, and the assembly does not work in this process any more. ENCY logs `Module <path> is not allowed to run: <reason>` |
+| Outside ENCY — unit tests, your own tools | The check does nothing |
+| ENCY without the extension manager or without its entry point for the check | The check does nothing |
+
+- **Projects that get it.** C# 9 or later (`LangVersion`) and .NET 5 or later. A netstandard,
+  .NET Framework or VB project gets neither the check nor the mark.
+- **Dependencies as files.** An assembly loaded from bytes has no file, so in ENCY its check
+  refuses it: Costura.Fody, assemblies embedded as resources, `Assembly.Load(byte[])`. Put the
+  dependencies as files next to the library.
+- **`<CamApiLicenseStamp>false</CamApiLicenseStamp>`** turns off the license stamp only; the check
+  and the mark stay.
+- **Paid extensions.** The extension store accepts a paid extension only when it is built with an
+  SDK that has the check — the mark `CamApiLicenseCheck` is `1`.
+- **Built inside ENCY.** [`IExtensionLibraryBuilder`](#iextensionlibrarybuilder--building-an-extension-library)
+  compiles the same check and mark into a project that references the SDK package.
+
+---
+
 ## Enumerations
 
 ### TExtensionLoaderType
@@ -1218,7 +1309,7 @@ Result of checking the `*.license` sidecar of a library (`IExtensionLibraryInfo.
 
 | Value | Meaning |
 |---|---|
-| `lsUnsigned` (0) | No sidecar next to the `*.settings.json`: the library was not published through the store. A native library is loaded as before. A .NET one is loaded when its license stamp matches the license ENCY runs on, it is signed by the vendor of ENCY, or it carries no SDK stamp and is built with an SDK that predates it |
+| `lsUnsigned` (0) | No sidecar next to the `*.settings.json`: the library was not published through the store. A native library is loaded unless `lsNoSidecar` refuses it. A .NET one is loaded when its license stamp matches the license ENCY runs on, it is signed by the vendor of ENCY, or it carries no SDK stamp and is built with an SDK that predates it |
 | `lsValid` (1) | The sidecar is signed by a trusted key and matches the files on disk |
 | `lsMalformed` (2) | The sidecar cannot be read: broken JSON, unsupported `formatVersion` or algorithm |
 | `lsUnknownKey` (3) | The sidecar is signed by a key that is not trusted |
@@ -1227,6 +1318,35 @@ Result of checking the `*.license` sidecar of a library (`IExtensionLibraryInfo.
 | `lsNoEntitlement` (6) | The extension is paid, but there is no license container for it |
 | `lsNoStamp` (7) | No sidecar and the .NET module carries no license stamp — built with the new SDK without an ENCY license, or not referencing `CAMAPI.Extensions` at all — and is not signed by the vendor of ENCY, so it is not loaded (a module built with an SDK older than the SDK stamp is loaded instead). Also the module of a paid extension that carries no SDK stamp, even next to its sidecar |
 | `lsStampMismatch` (8) | No sidecar and the license stamp of the .NET module names another company or license than the one ENCY runs on, and the module is not signed by the vendor of ENCY, so it is not loaded |
+| `lsNoSidecar` (9) | The `*.settings.json` of a native library lies in a store folder (the extensions folder or [`install_folder`](#registerlibraryfromfolder)) and the store of this ENCY issues sidecars, but there is no sidecar next to it: the library is neither installed nor loaded, and ENCY logs `Extension <name> has no license file: reinstall it from the Extension Store` |
+
+`lsNoSidecar` comes with the nightly build ENCY 3.6.1-dev.18.
+
+A .NET assembly built with SDK 3.0.25 (dev builds: from 3.0.25-dev.1) runs the same check itself
+whenever it is loaded into ENCY, by the extension manager or by any other code — see
+[License check inside an assembly](#license-check-inside-an-assembly).
+
+### TExtensionEntitlementStatus
+
+Verdict on the license container of a paid extension, given by `IExtensionEntitlementProvider` —
+an interface the host application, which owns the protection subsystem, implements and hands to the
+extension manager (the manager itself knows nothing about license containers). No `IExtensionManager`
+member returns it.
+
+| Value | Meaning |
+|---|---|
+| `esGranted` (0) | A valid license of the container is activated on this computer |
+| `esNoLicense` (1) | No license of the container is activated on this computer, or none of them fits this ENCY |
+| `esExpired` (2) | A license of the container is activated on this computer, but its term is over |
+
+`IExtensionEntitlementProvider`: `HasContainer(ContainerGuid)` → `bool` (the user may run the paid
+extension; `ContainerGuid` in `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` form, as in the `*.license`
+sidecar), `CheckContainer(ContainerGuid, out ExpiresAt)` → `TExtensionEntitlementStatus` (the same check
+with the reason of a refusal; `ExpiresAt` is an OLE date — the end of the right for `esGranted`, the date
+it ran out for `esExpired`, 0 when the license has no end or there is none; the answer follows the license
+files on disk and the calendar: a license removed or run out refuses the next call), `GetCompanyID()`
+(id of the client company the license of ENCY is issued to; 0 for a license issued before the company id
+existed, or without a license) and `GetLicenseID()` (global id of the license of ENCY; 0 without a license).
 
 ### TExtensionFileCompression
 
@@ -1251,7 +1371,7 @@ they are called by extensions, not implemented by them. `ICamApiPointSnapper`,
 | Member | Description |
 |---|---|
 | `GroupByPlanes` (read/write) | Group points by planes |
-| `AddPoint5D(point)` → `int` | Add a `TST5DPoint` to the route; returns its index |
+| `AddPoint5D(point)` → `int` | Add a `TST5DPoint` to the route; returns its zero-based index |
 | `GetOptimalRoute(callback_, out ResultStatus)` | Find the optimal route between the points and call `callback_.ExecuteAction(index)` for each point |
 
 The caller implements `ICamApiRouteVoyagerGetOptimalRouteCallback.ExecuteAction(index)`.

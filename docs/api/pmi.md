@@ -559,7 +559,7 @@ What a geometry node is for an annotation. Fallback: `parAnnotated`.
 
 | Value | Name | Meaning |
 |---|---|---|
-| 0 | `parAnnotated` | Geometry the annotation refers to. A thread of a KOMPAS-3D model whose import did not tell its faces apart gives all its faces this role until the model is imported again |
+| 0 | `parAnnotated` | Geometry the annotation refers to. A thread imported from KOMPAS-3D before the import told its faces apart gives all its faces this role until the model is imported again |
 | 1 | `parThreadSurface` | Threaded face of a thread |
 | 2 | `parThreadStart` | Face where a thread starts |
 | 3 | `parThreadEnd` | Face where a thread ends |

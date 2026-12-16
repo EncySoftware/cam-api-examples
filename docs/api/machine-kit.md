@@ -73,6 +73,8 @@ using var manager = applicationCom.GetMachineKitManager();   // ComWrapper<ICamA
 | `Reload()` | `void` | Re-read the last saved state, discarding unsaved changes. The session stays open. Fails for a new kit before its first `Save` |
 | `Close()` | `void` | Discard unsaved changes and end the session. Never saves |
 
+> **Direct access (IDL):** `FileName`, `IsReadOnly`, `IsModified` and `IsClosed` are read-only properties of `ICamApiMachineKit`. Every other helper of this page calls the `ICamApiMachineKit` method of the same name, which ends with `out ResultStatus`; the `Try*` helpers call the method of the name without `Try`. In the IDL no parameter has a default value, `CreateComponentFromModel` and `CreateComponentWithModel` always have `out RecognitionStatus` before `out ResultStatus`, a source kit is an `ICamApiMachineKit` and list results are `IListString` (`CAMAPI.Generic.List`).
+
 - `Close` and `Dispose` are separate: `Close` ends the session, `Dispose` releases the wrapper. Neither saves.
 - `Save` writes a temporary file next to the target, checks that it loads and only then replaces the target; a failed `Save` leaves the old file.
 - `Save` of an opened kit fails when the file on disk changed after `OpenKit` (or after the last `Save` / `Reload`) — for example, another session saved it — and when the file was deleted. `Reload` drops your unsaved changes; make them again and save.
@@ -303,6 +305,8 @@ The numeric values are fixed; new values are only appended.
 
 `mkctNone`, `mkctUnknown` and the insert types are never accepted for creation. Ask `GetSupportedComponentTypes` for the creatable list instead of hard-coding it.
 
+The probe tools are `mkctProbe` (28) and `mkctProbingTurn` (56); the measuring cycles of a probing operation are described in [probing.md](probing.md).
+
 ### TMachineKitConnectionType
 
 | Value | Name |
@@ -393,7 +397,7 @@ public static void Run(ComWrapper<ICamApiApplication> applicationCom, string kit
 }
 ```
 
-The extension calls it inside `Run` and turns any other exception into `rsError` — see [`ExtensionMachineKit.cs`](../../MachineKit/ExtensionMachineKitNet/project/main/ExtensionMachineKit.cs).
+The extension calls it inside `IExtensionUtility.Run`, writes the message of an `InvalidOperationException` into the report it shows in a message box, and turns any other exception into `rsError` — see [`ExtensionMachineKit.cs`](../../MachineKit/ExtensionMachineKitNet/project/main/ExtensionMachineKit.cs). The full example also lists the supported types and writes the plug, sockets and parameters of every component it reads back.
 
 ---
 
@@ -423,4 +427,4 @@ The extension calls it inside `Run` and turns any other exception into `rsError`
 
 | Example | Location | Topics covered |
 |---|---|---|
-| MachineKit file API | [`MachineKit/ExtensionMachineKitNet/`](../../MachineKit/ExtensionMachineKitNet/project/main/README.md) | `GetMachineKitManager`, `CreateKit`, connections, sleeve, mills, model import with recognition, `Save`, `OpenKit` |
+| MachineKit file API | [`MachineKit/ExtensionMachineKitNet/`](../../MachineKit/ExtensionMachineKitNet/project/main/README.md) | Utility extension: `GetMachineKitManager`, `GetSupportedComponentTypes` / `GetSupportedConnectionTypes`, `CreateKit`, a cylinder connection with its code, a sleeve with plug and socket, a conical mill, a custom mill imported from STEP with recognition (`TryCreateComponentWithModel`), `Save` / `Close`, read-only `OpenKit` and reading back names, types, plugs, sockets and parameters |

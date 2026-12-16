@@ -2,7 +2,7 @@
 
 This document covers the out-of-process UI interfaces for controlling the ENCY main window, 3D viewport, view cube, and the Prime multi-instance shell.
 
-The meaning of the members is the same as in the in-process API — read [`../api/ui.md`](../api/ui.md) for it. This document lists what differs over IPC.
+The meaning of the members is the same as in the in-process API — read [`../api/ui.md`](../api/ui.md) for it. This document lists what differs over IPC. Automation of the interface (`GetUiAutomation` of the main form and of the Prime view model) has its own page: [ui-automation.md](ui-automation.md).
 
 Most IPC UI methods take a `TExecuteContext` parameter in place of the CAMAPI `out TResultStatus` (see [`connection.md`](connection.md#texecutecontext)); CAMAPI properties become `GetXxx(ctx)` / `SetXxx(value, ctx)` functions. Some members have no context — the tables below show them without `ctx`: `BeginFreeze`, `EndFreeze`, the file, dialog and cloud/PLM actions of the main form, the getters of `ICamIpcMainFormUiInfo`, and a few members of the Prime view model. The `CAMIPC.DotnetHelper` extension methods create the context and throw on `rsError`; members without a helper are called raw:
 
@@ -35,7 +35,7 @@ None of the interfaces in this document except `ICamIpcGeometryPickResult` has `
 
 The IPC proxy for the ENCY main application window. Obtained via `ICamIpcApplication.MainForm` or `ICamIpcApplication.GetMainFormTimeOut(timeout)` — helpers `applicationCom.MainForm()` and `applicationCom.GetMainFormTimeOut(timeout)`. `ICamIpcApplication.IsMainFormReady` tells whether the main form can be taken right now (see [`application.md`](application.md)).
 
-Not over IPC (CAMAPI only): `GetTechnologyForm`, `Close`, `ProcessMessages`.
+Not over IPC (CAMAPI only): `GetTechnologyForm`, `Close`, `ProcessMessages`. Over IPC only (no CAMAPI counterpart): `ShowPhonePairing` — see [Application actions](#application-actions).
 
 ### Event registration
 
@@ -131,6 +131,8 @@ at all — that call holds the only connection of the client.
 | `ShowToolWindow(toolId, ctx)` | Shows the window with the machining tools of the project and selects the tool; empty `toolId` just opens the window. Use it after importing a tool. Helper `ShowToolWindow(toolId = "")` |
 | `RefreshGeomModelView(ctx)` | Refreshes how the geometry model is shown, as ENCY does after its own import: scene bounds, geometry tree, zoom to fit. Call it after importing geometry through the API, otherwise the new geometry may stay off screen. Helper `RefreshGeomModelView()` |
 | `ShowExportGlbDialog(ctx)` | Shows the GLB export panel in the 3D view, as the "Export GLB..." menu item does; returns at once. `rsError` when GLB export is not available or the 3D view is not ready. Helper `ShowExportGlbDialog()` |
+| `ShowPhonePairing(ctx)` | Shows the window that pairs a phone with this ENCY instance: a QR code to scan in the app on the phone and the list of paired phones. Returns at once; the window opens on the main thread of ENCY. `rsError` in an application without the ENCY interface. No helper — call it raw |
+| `GetUiAutomation(ctx) → ICamIpcUiAutomation*` | Automation of the interface of this instance, as `ICamApiApplicationMainForm.UiAutomation` — see [ui-automation.md](ui-automation.md). Helper `GetUiAutomation()` |
 
 ### PLM and cloud
 
@@ -165,7 +167,7 @@ Returns the OS window handle (`HWND`, 64-bit value) of the ENCY main window. Use
 GetMainWindowHandle(ctx) → int64
 ```
 
-Helper `GetMainWindowHandle()` → `long`.
+Helper `GetMainWindowHandle()` → `long`; throws on `rsError`.
 
 ---
 
@@ -184,7 +186,7 @@ IPC mirror of the CAMAPI hotkey manager ([`../api/application.md`](../api/applic
 
 Native application shortcuts are pre-registered as reserved entries, so `FindByShortcut` reports conflicts against them.
 
-Helpers: `GetHotkeyManager()`; `HotkeyManagerHelper` — `AddShortcut(shortcut, caption)`, `RemoveShortcut(shortcut)`, `FindByShortcut(shortcut)`, `GetCount()`, `GetHotkey(index)`, `EnumerateShortcuts()`; `HotkeyHelper` — `GetShortcut()`, `GetCaption()`, `SetCaption(caption)`, `GetEnabled()`, `SetEnabled(enabled)`, `IsReserved()`.
+Helpers: `GetHotkeyManager()`; `HotkeyManagerHelper` — `AddShortcut(shortcut, caption)`, `RemoveShortcut(shortcut)`, `FindByShortcut(shortcut)`, `GetCount()`, `GetHotkey(index)`, `EnumerateShortcuts()`; `HotkeyHelper` — `GetShortcut()`, `GetCaption()`, `SetCaption(caption)`, `GetEnabled()`, `SetEnabled(enabled)`, `IsReserved()`. All of them throw on `rsError` — `GetHotkeyManager()` instead of returning a null wrapper, `AddShortcut` when the shortcut is taken, `RemoveShortcut` for a reserved shortcut; `FindByShortcut` returns a wrapper that `IsNull` when the shortcut is free.
 
 ### Status-bar progress — ICamIpcProgressIndicator
 
@@ -224,8 +226,10 @@ GetVerifyCompareManager(ctx) → ICamIpcVerifyCompareManager*
 
 Controls the "Verify compare" mode — machining result against the part, coloured by
 deviation. IPC mirror of
-[`ICamApiVerifyCompareManager`](../api/ui.md#icamapiverifycomparemanager). Every method takes
-`ctx`; the helpers (`VerifyCompareManagerHelper`) have the same names without it:
+[`ICamApiVerifyCompareManager`](../api/ui.md#icamapiverifycomparemanager). Helper
+`mainFormCom.GetVerifyCompareManager()` throws on `rsError` instead of returning a null wrapper. Every
+method takes `ctx`; the helpers (`VerifyCompareManagerHelper`) have the same names without it and throw
+on `rsError`:
 
 | Method | Description |
 |---|---|
@@ -248,13 +252,17 @@ IPC mirror of `ICamApiVisibilityManager` ([`../api/ui.md`](../api/ui.md#icamapiv
 
 | Method | Description |
 |---|---|
-| `GetObjectVisibility(mode, objectType, ctx)` / `SetObjectVisibility(mode, objectType, isVisible, ctx)` | Visibility of a scene object (`TWorkObject`) in a work mode (`TMainWorkMode`). When `mode` is the active tab the scene is repainted at once; otherwise the change takes effect on the next tab switch |
+| `GetObjectVisibility(mode, objectType, ctx)` / `SetObjectVisibility(mode, objectType, isVisible, ctx)` | Visibility of a scene object (`TWorkObject`) in a work mode (`TMainWorkMode`). When `mode` is the active tab the scene is repainted at once; otherwise the change takes effect on the next tab switch. Unlike CAMAPI (`false`, no change), a mode or object outside its enumeration is `rsError`, and `SetObjectVisibility` then changes nothing |
 | `GetMachineCSHidden(ctx)` / `SetMachineCSHidden(value, ctx)` | Hide the active coordinate systems the machine shows, whatever the display settings. Not saved: set it back to false when done |
 | `GetModelItemEditingMode(ctx)` / `SetModelItemEditingMode(value, ctx)` | The mode of editing model items the built-in item properties window turns on. Not saved: set it back to false when done |
 | `GetActiveCSVisible(ctx)` / `SetActiveCSVisible(value, ctx)` | Axes of the active coordinate system in the 3D view — a global, saved display setting: restore the value read before when done |
 | `GetGroundPlaneVisible(ctx)` / `SetGroundPlaneVisible(value, ctx)` | Ground plane in the 3D view — a global, saved display setting: restore the value read before when done |
+| `GetObjectColored(mode, objectType, ctx)` / `SetObjectColored(mode, objectType, isColored, ctx)` | The items of a scene object are drawn in the work mode each in its own color (`true`) or all in the one color of the display settings (`false`). Only `awoGeomModel`, `awoMachiningResult`, `awoTool` and `awoToolPath` have it: `rsError` for another object, and for a mode or object outside its enumeration too; on `rsError` `SetObjectColored` changes nothing. A global display setting saved with the settings: restore the value read before when done |
 
-Helpers (`VisibilityManagerHelper`) keep the names without `ctx`.
+Helper `mainFormCom.GetVisibilityManager()` throws on `rsError` instead of returning a null wrapper. Helpers
+(`VisibilityManagerHelper`) keep the names without `ctx` and throw on `rsError`; `GetObjectColored` / `SetObjectColored` also come
+as `TryGetObjectColored(mode, objectType, out status)` / `TrySetObjectColored(mode, objectType, isColored, out status)`,
+which do not throw.
 
 ### Selection filters — ICamIpcFiltersManager
 
@@ -263,8 +271,11 @@ GetFiltersManager(ctx) → ICamIpcFiltersManager*
 ```
 
 `GetFilterEnabled(filterType, ctx)` / `SetFilterEnabled(filterType, isEnabled, ctx)` for a
-`TWorkFilterType`; the change is applied to the 3D viewport at once. Helpers
-`GetFilterEnabled(filterType)`, `SetFilterEnabled(filterType, isEnabled)`.
+`TWorkFilterType`; the change is applied to the 3D viewport at once. Unlike CAMAPI (`false`, no
+change), a filter type outside its enumeration is `rsError`, and `SetFilterEnabled` then changes nothing.
+Helpers `mainFormCom.GetFiltersManager()`, `GetFilterEnabled(filterType)`,
+`SetFilterEnabled(filterType, isEnabled)` throw on `rsError` (`GetFiltersManager()` instead of returning a
+null wrapper).
 
 ### Script editor — ICamIpcScriptEditor
 
@@ -274,7 +285,8 @@ OpenScriptEditor(ctx) → ICamIpcScriptEditor*
 
 Opens ENCY's script editor (Script IDE) and returns its handle. The only method is
 `Load(scriptPath, ctx)`, which loads a `.spr` script project/file and shows it for editing.
-Helpers: `mainFormCom.OpenScriptEditor()`, `editorCom.Load(scriptPath)`.
+Helpers: `mainFormCom.OpenScriptEditor()` (throws on `rsError` instead of returning a null wrapper),
+`editorCom.Load(scriptPath)` (throws on `rsError`).
 
 ### Instance tag — ICamIpcInstanceTag
 
@@ -326,8 +338,8 @@ GetIconManager(ctx) → ICamIpcIconManager*
 
 `SaveInspectorIcon(imageFile, sizePx, fileName, ctx)` writes to a PNG file the icon the operation
 parameter inspector draws for an image file in the current theme (`sizePx` 1..64, `fileName` a
-full path). `rsError` in an application without the ENCY interface. Helpers `GetIconManager()`,
-`SaveInspectorIcon(imageFile, sizePx, fileName)`.
+full path on the computer of the application, which writes the file). `GetIconManager` is `rsError` in an
+application without the ENCY interface. Helpers `GetIconManager()`, `SaveInspectorIcon(imageFile, sizePx, fileName)`.
 
 ---
 
@@ -409,10 +421,10 @@ IPC proxy for the 3D viewport. The CAMAPI properties become functions with `ctx`
 | `GetCube(ctx) → ICamIpcViewCube*` | Returns the view cube proxy |
 | `GetCurrentViewVector(ctx) → TST3DPoint` | Unit vector from the scene towards the viewer in the global coordinate system; in a perspective view, the ray through the current mouse position |
 | `ScreenToWorld(screenPoint, useSnap, out worldPoint, ctx) → boolean` | Point of the scene under a point of the viewport (client device pixels), in global coordinates; false when nothing is drawn there, `worldPoint` is then a point on the ray. `useSnap` works only for the current mouse position. Fails when the viewport is not on screen |
-| `ShowValueEditor(point, initialValue, handlerIdent, handler, listener, ctx)` | Opens the value field the user types sizes into, at a point of the scene. `handler` implements `ICamIpcEventHandler` and `ICamIpcHandlerValueEditor` (`OnValueChanged(handlerIdent, value)`, `OnEditEnded(handlerIdent)`); nil `listener` means the default one. The callbacks get `handlerIdent` with the viewport and field numbers added to it |
-| `PickGeometryNodes(points, pointCount, ctx) → ICamIpcGeometryPickResult*` | Nodes of the geometry model under many points (`TST2IPoint`, client device pixels) in one call. The result has `Count` and `GetFullName(index)`; the names come whole in that call |
+| `ShowValueEditor(point, initialValue, handlerIdent, handler, listener, ctx)` | Opens the value field the user types sizes into, at a point of the scene. `handler` implements `ICamIpcEventHandler` and `ICamIpcHandlerValueEditor` (`OnValueChanged(handlerIdent, value)`, `OnEditEnded(handlerIdent)`); nil `listener` means the default one. The callbacks come on a thread of the event listener, in the order `ICamApiValueEditorHandler` describes, and get `handlerIdent` with the viewport and field numbers added to it |
+| `PickGeometryNodes(points, pointCount, ctx) → ICamIpcGeometryPickResult*` | Nodes of the geometry model under many points (`TST2IPoint`, client device pixels) in one call. The result has `Count`, `GetFullName(index)` and `GetInstanceId()` (an id of the local object, made of the viewport it was picked in); the names come whole in that call, reading them does not go to the application |
 | `ZoomToBox(box, marginPercent, fluently, ctx)` | Fits the view to a box in global coordinates |
-| `SaveFaceMap(fileName, matrix, viewBox, width, height, ctx)` | Writes the face map drawn off screen with the given camera, with the normal and depth of every pixel. The file is written by the application: `fileName` is a path on its computer |
+| `SaveFaceMap(fileName, matrix, viewBox, width, height, ctx)` | Writes the face map drawn off screen with the given camera, with the normal and depth of every pixel. The file is written by the application: `fileName` is a path on its computer. `matrix` and `viewBox` reach the application exactly, and the file keeps them bit for bit |
 
 **TViewPortViewMode values** — see [api/ui.md](../api/ui.md#tviewportviewmode-enum).
 
@@ -485,8 +497,9 @@ The view-model of a Prime shell instance. Manages the lifecycle of all ENCY appl
 
 Obtained from `IIpcHelper` (see [`connection.md`](connection.md)): `CreatePrime(args, ctx)`
 starts a new Prime, `GetPrime(processId, ctx)` returns a running one, `GetPrimes(ctx)` lists the
-running Primes started from the same installation (helper `helperCom.GetPrimes()`), and
-`KillPrime(processId, ctx)` kills one.
+running Primes started from the same installation, and `KillPrime(processId, ctx)` kills one.
+Helpers: `helperCom.GetPrimes()`, `helperCom.TryGetPrimes(out primesCom, out description)`,
+`helperCom.GetPrime(processId)` (`IsNull` when no running Prime has this id).
 
 ### Properties
 
@@ -533,7 +546,18 @@ Requests and notifications of an embedded ENCY instance; `appId` is `Int64`, no 
 | `GetInterfaceTextsAt(x, y, ctx) → string` | Texts of the Prime window or its start page under a screen point, with the keys of their strings, nearest first: JSON `[{"text", "keys", "app"}]` |
 | `ApplyInterfaceTranslation(app, key, translation, ctx) → string` | Gives the key a new value in the dictionary of `app` (as `GetInterfaceTextsAt` names it) until Prime is closed. Fails when the key is not a string of the application or the value is empty or has other format specifiers or line breaks. Returns `""`, or why the window shows the new value only when opened again |
 | `PressSaveMenuItem(caption, ctx)` | Presses the item with this caption in the menu of the Prime Save button for the current tab, as the user does, without showing the menu. Meant for automated tests. Helper `PressSaveMenuItem(caption)` |
-| `GetUiStateJson(ctx) → string` | State of the Prime window for automated tests: JSON `{"currentAppId", "modalState", "headerEnabled", "projectButtonsEnabled", "saveEnabled", "showingApp", "themeIndex"}`. Helper `GetUiStateJson()` |
+| `GetUiStateJson(ctx) → string` | State of the Prime window for automated tests: JSON `{"currentAppId": int, "modalState": int, "headerEnabled": bool, "projectButtonsEnabled": bool, "saveEnabled": bool, "showingApp": bool, "themeIndex": int}`. `modalState` counts the modal states the ENCY instance of the current tab entered and did not leave yet; while it is above zero the header is disabled. `themeIndex` is the theme Prime is painted in. Helper `GetUiStateJson()` |
+
+### Automation, start page and language
+
+These members fail (`rsError`) while the main window of Prime does not exist — Prime is starting or closing.
+
+| Method | Description |
+|---|---|
+| `GetUiAutomation(ctx) → ICamIpcUiAutomation*` | Automation of the interface of this Prime itself, without the ENCY and start page windows parked in it — see [ui-automation.md](ui-automation.md). Helpers `GetUiAutomation()` (throws) and `TryGetUiAutomation(out description, timeoutMs)` (null and the error text instead of throwing; `timeoutMs` 0 — no limit) |
+| `GetUnlinkedAppIds(ctx) → IListInteger*` | Process ids of the ENCY instances this Prime holds without a link: loading, closing, or removed from the tabs while the process still runs; a torn-off tab is not here. Helpers `GetUnlinkedAppIds()` → `IReadOnlyList<int>` and `TryGetUnlinkedAppIds(out description, timeoutMs)` |
+| `SetStartPageProvider(processId, providerId, contractVersion, ctx) → boolean` | Tells Prime the interface automation provider of its start page: Prime gives `providerId` and `contractVersion` in the link of the start page until the start page window is parked again. `false`, and nothing changes, when `processId` does not own the parked start page window. Helper `SetStartPageProvider(processId, providerId, contractVersion)` |
+| `GetUiLocalization(ctx) → integer` | LCID of the interface language of Prime, as it gives it to its start page; 0 — no language. Helpers `GetUiLocalization()` and `TryGetUiLocalization(out description, timeoutMs)` → `int?` |
 
 ### Usage example
 

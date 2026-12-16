@@ -28,6 +28,7 @@ CAMAPI is the in-process plugin API. Your plugin (DLL) is loaded by ENCY and cal
 | Application, Events, Logger | [api/application.md](application.md) |
 | Macros (record, build, replay) | [api/application.md](application.md#icamapimacromanager) · [macros/](../macros/README.md) |
 | UI (dialogs, viewport, custom 3D rendering) | [api/ui.md](ui.md) |
+| UI automation (drive the ENCY interface as a user) | [api/ui-automation.md](ui-automation.md) |
 | COM lifetime (.NET) | [general/com-lifetime.md](../general/com-lifetime.md) |
 | Error handling | [general/error-handling.md](../general/error-handling.md) |
 | UI patterns (.NET) | [general/ui-patterns.md](../general/ui-patterns.md) |
