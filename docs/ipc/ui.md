@@ -13,13 +13,8 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
     throw new Exception(ctx.ResultStatus.Description);
 ```
 
-**Helpers that do not see the status.** Some helpers pass the context to the IPC call without `ref`, so the
-status of the call stays in a copy and they never throw on `rsError`: `GetMainWindowHandle()`,
-`GetVisibilityManager()`, `GetVerifyCompareManager()`, `GetFiltersManager()`, `GetHotkeyManager()` and
-`OpenScriptEditor()` of the main form, `GetObjectVisibility` and `SetObjectVisibility` of
-`VisibilityManagerHelper`, and every method of `VerifyCompareManagerHelper`, `FiltersManagerHelper`,
-`HotkeyManagerHelper`, `HotkeyHelper` and `ScriptEditorHelper`. Check `IsNull` of a manager they return, and call
-the member raw with `ref ctx`, as above, when its outcome matters.
+A main form helper that returns an object (`GetVisibilityManager()`, `GetHotkeyManager()`, `GetMainViewPort()`
+and the like) throws on `rsError` instead of returning a null wrapper.
 
 None of the interfaces in this document except `ICamIpcGeometryPickResult` has `GetInstanceId()`.
 
@@ -175,7 +170,7 @@ Returns the OS window handle (`HWND`, 64-bit value) of the ENCY main window. Use
 GetMainWindowHandle(ctx) → int64
 ```
 
-Helper `GetMainWindowHandle()` → `long`; it does not see the status of the call (see the note at the top).
+Helper `GetMainWindowHandle()` → `long`; throws on `rsError`.
 
 ---
 
@@ -194,7 +189,7 @@ IPC mirror of the CAMAPI hotkey manager ([`../api/application.md`](../api/applic
 
 Native application shortcuts are pre-registered as reserved entries, so `FindByShortcut` reports conflicts against them.
 
-Helpers: `GetHotkeyManager()`; `HotkeyManagerHelper` — `AddShortcut(shortcut, caption)`, `RemoveShortcut(shortcut)`, `FindByShortcut(shortcut)`, `GetCount()`, `GetHotkey(index)`, `EnumerateShortcuts()`; `HotkeyHelper` — `GetShortcut()`, `GetCaption()`, `SetCaption(caption)`, `GetEnabled()`, `SetEnabled(enabled)`, `IsReserved()`. None of them sees the status of the call (see the note at the top): they do not throw when `GetHotkeyManager` fails, when the shortcut of `AddShortcut` is taken or when the shortcut of `RemoveShortcut` is reserved — call `AddShortcut` and `RemoveShortcut` raw with `ref ctx` to learn it. `FindByShortcut` returns a wrapper that `IsNull` when the shortcut is free.
+Helpers: `GetHotkeyManager()`; `HotkeyManagerHelper` — `AddShortcut(shortcut, caption)`, `RemoveShortcut(shortcut)`, `FindByShortcut(shortcut)`, `GetCount()`, `GetHotkey(index)`, `EnumerateShortcuts()`; `HotkeyHelper` — `GetShortcut()`, `GetCaption()`, `SetCaption(caption)`, `GetEnabled()`, `SetEnabled(enabled)`, `IsReserved()`. All of them throw on `rsError` — `GetHotkeyManager()` instead of returning a null wrapper, `AddShortcut` when the shortcut is taken, `RemoveShortcut` for a reserved shortcut; `FindByShortcut` returns a wrapper that `IsNull` when the shortcut is free.
 
 ### Status-bar progress — ICamIpcProgressIndicator
 
@@ -235,9 +230,9 @@ GetVerifyCompareManager(ctx) → ICamIpcVerifyCompareManager*
 Controls the "Verify compare" mode — machining result against the part, coloured by
 deviation. IPC mirror of
 [`ICamApiVerifyCompareManager`](../api/ui.md#icamapiverifycomparemanager). Helper
-`mainFormCom.GetVerifyCompareManager()`. Every method takes `ctx`; the helpers (`VerifyCompareManagerHelper`)
-have the same names without it. Neither the getter nor these helpers see the status of the call (see the note
-at the top):
+`mainFormCom.GetVerifyCompareManager()` throws on `rsError` instead of returning a null wrapper. Every
+method takes `ctx`; the helpers (`VerifyCompareManagerHelper`) have the same names without it and throw
+on `rsError`:
 
 | Method | Description |
 |---|---|
@@ -260,16 +255,17 @@ IPC mirror of `ICamApiVisibilityManager` ([`../api/ui.md`](../api/ui.md#icamapiv
 
 | Method | Description |
 |---|---|
-| `GetObjectVisibility(mode, objectType, ctx)` / `SetObjectVisibility(mode, objectType, isVisible, ctx)` | Visibility of a scene object (`TWorkObject`) in a work mode (`TMainWorkMode`). When `mode` is the active tab the scene is repainted at once; otherwise the change takes effect on the next tab switch |
+| `GetObjectVisibility(mode, objectType, ctx)` / `SetObjectVisibility(mode, objectType, isVisible, ctx)` | Visibility of a scene object (`TWorkObject`) in a work mode (`TMainWorkMode`). When `mode` is the active tab the scene is repainted at once; otherwise the change takes effect on the next tab switch. Unlike CAMAPI (`false`, no change), a mode or object outside its enumeration is `rsError`, and `SetObjectVisibility` then changes nothing |
 | `GetMachineCSHidden(ctx)` / `SetMachineCSHidden(value, ctx)` | Hide the active coordinate systems the machine shows, whatever the display settings. Not saved: set it back to false when done |
 | `GetModelItemEditingMode(ctx)` / `SetModelItemEditingMode(value, ctx)` | The mode of editing model items the built-in item properties window turns on. Not saved: set it back to false when done |
 | `GetActiveCSVisible(ctx)` / `SetActiveCSVisible(value, ctx)` | Axes of the active coordinate system in the 3D view — a global, saved display setting: restore the value read before when done |
 | `GetGroundPlaneVisible(ctx)` / `SetGroundPlaneVisible(value, ctx)` | Ground plane in the 3D view — a global, saved display setting: restore the value read before when done |
+| `GetObjectColored(mode, objectType, ctx)` / `SetObjectColored(mode, objectType, isColored, ctx)` | The items of a scene object are drawn in the work mode each in its own color (`true`) or all in the one color of the display settings of the object (`false`); the single color option of the display settings is the reverse of this value. Only `awoGeomModel`, `awoMachiningResult`, `awoTool` and `awoToolPath` have it: `rsError` for another object, and for a mode or object outside its enumeration too; on `rsError` `SetObjectColored` changes nothing. A global display setting for all projects, saved with the settings: restore the value read before when done |
 
-Helper `mainFormCom.GetVisibilityManager()`. Helpers (`VisibilityManagerHelper`) keep the names without `ctx`.
-The `Get…`/`Set…` helpers of `MachineCSHidden`, `ModelItemEditingMode`, `ActiveCSVisible` and
-`GroundPlaneVisible` throw on `rsError`; `GetVisibilityManager()`, `GetObjectVisibility` and `SetObjectVisibility`
-do not see the status of the call (see the note at the top).
+Helper `mainFormCom.GetVisibilityManager()` throws on `rsError` instead of returning a null wrapper. Helpers
+(`VisibilityManagerHelper`) keep the names without `ctx` and throw on `rsError`; `GetObjectColored` / `SetObjectColored` also come
+as `TryGetObjectColored(mode, objectType, out status)` / `TrySetObjectColored(mode, objectType, isColored, out status)`,
+which do not throw.
 
 ### Selection filters — ICamIpcFiltersManager
 
@@ -278,9 +274,11 @@ GetFiltersManager(ctx) → ICamIpcFiltersManager*
 ```
 
 `GetFilterEnabled(filterType, ctx)` / `SetFilterEnabled(filterType, isEnabled, ctx)` for a
-`TWorkFilterType`; the change is applied to the 3D viewport at once.
+`TWorkFilterType`; the change is applied to the 3D viewport at once. Unlike CAMAPI (`false`, no
+change), a filter type outside its enumeration is `rsError`, and `SetFilterEnabled` then changes nothing.
 Helpers `mainFormCom.GetFiltersManager()`, `GetFilterEnabled(filterType)`,
-`SetFilterEnabled(filterType, isEnabled)`; none of them sees the status of the call (see the note at the top).
+`SetFilterEnabled(filterType, isEnabled)` throw on `rsError` (`GetFiltersManager()` instead of returning a
+null wrapper).
 
 ### Script editor — ICamIpcScriptEditor
 
@@ -290,8 +288,8 @@ OpenScriptEditor(ctx) → ICamIpcScriptEditor*
 
 Opens ENCY's script editor (Script IDE) and returns its handle. The only method is
 `Load(scriptPath, ctx)`, which loads a `.spr` script project/file and shows it for editing.
-Helpers: `mainFormCom.OpenScriptEditor()`, `editorCom.Load(scriptPath)`; neither sees the status of the call
-(see the note at the top).
+Helpers: `mainFormCom.OpenScriptEditor()` (throws on `rsError` instead of returning a null wrapper),
+`editorCom.Load(scriptPath)` (throws on `rsError`).
 
 ### Instance tag — ICamIpcInstanceTag
 

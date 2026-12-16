@@ -282,6 +282,7 @@ using var plmManagerCom = applicationCom.PLMManager();   // ComWrapper<IPLMManag
 | `FindFirstConnectionByExtensionType(ExtensionTypeId)` | `string` | The first connection of the PLM extension `ExtensionTypeId` |
 | `GetConnectionsByExtensionType(ExtensionTypeId)` | `IPLMConnectionsList` | The connections of the PLM extension: `Count` and `Items[Index]` (`string`) |
 | `ShowAuthDialogAndConnect(ConnectionId)` | `bool` | Shows the login dialog for the connection `ConnectionId` (`Guid`) and connects using the entered credentials |
+| `FindConnectionsByParameter(ExtensionTypeId, ParameterId, Value)` | `IPLMConnectionsList` | The connections of the PLM extension whose connection parameter `ParameterId` (the `Id` of an `IPLMConnectionParameter`) equals `Value`, compared ignoring case. Only connection parameters are searched, login parameters never are. Lets an external caller pick the connection by what it knows — for example, the name of the PLM database — instead of the connection name configured on this machine |
 
 ```csharp
 const string extensionTypeId = "PLM.Extension.Net";   // the id of the example's PLM extension
@@ -292,6 +293,10 @@ using var connectionsCom = plmManagerCom.InvokeAndWrap(m => m.GetConnectionsByEx
 var count = connectionsCom.Invoke(c => c.Count);
 for (var i = 0; i < count; i++)
     Console.WriteLine(connectionsCom.Invoke(c => c[i]));
+
+// the connections whose connection parameter Host (declared by the example) is plm.example.com
+using var byHostCom = plmManagerCom.InvokeAndWrap(
+    m => m.FindConnectionsByParameter(extensionTypeId, "Host", "plm.example.com"));
 ```
 
 ### IPLMApplication and IPLMObjectInCAM
@@ -368,6 +373,7 @@ mainFormCom.ShowToolWindow(toolIds[0]);
 | `GetInstanceId()` | `string` | Identifier for IPC routing; you do not call it |
 | `FindFirstConnectionByExtensionType(ExtensionTypeId, ref ctx)` | `string` | As in `IPLMManager` |
 | `GetConnectionsByExtensionType(ExtensionTypeId, ref ctx)` | `string` | The connections as one string; in CAMAPI the same method returns `IPLMConnectionsList` |
+| `FindConnectionsByParameter(ExtensionTypeId, ParameterId, Value, ref ctx)` | `string` | As in `IPLMManager`; the names of the connections in one string, separated by `;` |
 
 - There is no IPC counterpart of `IPLMInterface`, `IPLMApplication`, `CreatePLMItemAttributes`, `CreatePLMFiles`, `SetConnectionLost` or `ShowAuthDialogAndConnect`: a PLM extension is a CAMAPI extension.
 - Over IPC the application has `OpenProjectFromPLM` and `ImportToolsFromPLM` with the same helper names, and `ICamIpcProject` has `GetPLMItemId` / `GetPLMConnectionId` (helpers `PLMItemId()` / `PLMConnectionId()`). See also [`../ipc/extra.md`](../ipc/extra.md#camipcextensionplm--plm-connection-management).

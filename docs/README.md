@@ -39,7 +39,7 @@ This documentation is written for Claude instances helping developers write plug
 
 ### CAMAPI domain reference
 - [Application & singletons](api/application.md) — ICamApiApplication, utilities, macros, events, collections
-- [Entry points](api/entry-points.md) — every entry-point interface, IExtensionManager, IExtensionStorage, IExtensionLogger, tech solvers
+- [Entry points](api/entry-points.md) — every entry-point interface, IExtensionManager, IExtensionStorage, IExtensionLogger, the data folder of an extension, the license check inside an assembly, tech solvers
 - [Project](api/project.md) — ICamApiProject, technologist, tech operations, parts, stages, snapshots, etalon projects
 - [Geometry](api/geometry.md) — model tree, entities, faces, curves, mesh, coordinate systems, GeomPicker, sketcher, point snapper, nesting
 - [CAD](api/cad.md) — CAD modelling: sketches, DXF / GSF import, extrude, revolve, cut / union / intersect, fillet, chamfer, draft, bodies, sketch on a body face
@@ -47,7 +47,7 @@ This documentation is written for Claude instances helping developers write plug
 - [Feature finder](api/feature-finder.md) — automatic recognition of holes, pockets, fillets, chamfers, planes, edges
 - [2.5D features of drawings](api/feature25d.md) — outlines, holes, pockets, windows, slots, bosses, turned features and parts of a drawing, with their levels and annotations
 - [Tools & machine](api/tools-machine.md) — machining tools, tool lists, tool assemblies, thread libraries, feeds and speeds, machines, workpiece setup, live machine state
-- [MachineKit files](api/machine-kit.md) — create, open and edit `.mKit` tool library files: components, connections, parameters, plug and sockets, models and recognition
+- [MachineKit files](api/machine-kit.md) — create, open and edit `.mKit` tool library files and the kit of a registered library: components, connections, parameters, plug and sockets with their placement, models and recognition
 - [NC & simulation](api/nc-simulation.md) — NCMaker, Simulator, CLDReceiver, model formers and their items, reading the workpiece back (primitive size and position, bounding box), TechOperationSolver
 - [Simulation scene](api/simulation-scene.md) — what the simulation shows as meshes, polylines and node matrices, for a renderer outside ENCY
 - [Probing](api/probing.md) — probing operations: measuring cycles, their geometry, actions and templates

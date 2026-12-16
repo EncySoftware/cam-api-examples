@@ -14,12 +14,13 @@ The helpers named below are extension methods of `CAMIPC.DotnetHelper` (`Applica
 2. [ICamIpcListApplication — managing multiple instances](#icamipclistapplication)
 3. [IPC application event handlers](#ipc-application-event-handlers)
 4. [Themes, notifications, account, license, materials](#themes-notifications-account-license-materials)
-5. [ICamIpcPaths — system path properties](#icamipcpaths)
-6. [IIpcExtensionManager — managing extensions over IPC](#iipcextensionmanager)
-7. [ICamIpcMacroManager — macros over IPC](#icamipcmacromanager)
-8. [ICamIpcUtilityManager / ICamIpcUtilityInfo](#icamipcutilitymanager--icamipcutilityinfo)
-9. [IIpcLogger — logger of the IPC interaction](#iipclogger)
-10. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray)
+5. [Recent projects — the projects the Open menu lists](#recent-projects)
+6. [ICamIpcPaths — system path properties](#icamipcpaths)
+7. [IIpcExtensionManager — managing extensions over IPC](#iipcextensionmanager)
+8. [ICamIpcMacroManager — macros over IPC](#icamipcmacromanager)
+9. [ICamIpcUtilityManager / ICamIpcUtilityInfo](#icamipcutilitymanager--icamipcutilityinfo)
+10. [IIpcLogger — logger of the IPC interaction](#iipclogger)
+11. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray)
 
 ---
 
@@ -65,7 +66,7 @@ The remote proxy for a single running ENCY CAM process. Methods that read from o
 
 | Method | Helper | Description |
 |---|---|---|
-| `GetLogFilePath(ctx) → string` | `GetLogFilePath()` | Path to the ENCY log file |
+| `GetLogFilePath(ctx) → string` | `GetLogFilePath()` | Path to the log file of the ENCY process, as the instance has published it for its IPC clients (`IIpcInteraction.SetApplicationLogFilePath`, see [connection.md](connection.md#overview)) |
 | `GetActiveProject(ctx) → ICamIpcProject*` | `Project()` | Returns the active project proxy; null when there is none (the helper throws `InvalidOperationException` then) |
 | `GetExtensionManager(ctx) → IIpcExtensionManager*` | `ExtensionManager()` | Returns the extension manager proxy ([below](#iipcextensionmanager)) |
 | `GetUtilityManager(ctx) → ICamIpcUtilityManager*` | `UtilityManager()` | Returns the utility manager proxy ([below](#icamipcutilitymanager--icamipcutilityinfo)) |
@@ -90,6 +91,7 @@ The remote proxy for a single running ENCY CAM process. Methods that read from o
 | `GetIsFirstRun(ctx) → boolean` | `IsFirstRun()` | First start in this user profile. Of several instances started together only the first gets true; false under `/JOB_MODE` and in a console instance |
 | `GetPreviousVersion(ctx) → string` | `PreviousVersion()` | Version of the previous start in this profile, in the form of `GetVersion`; empty when unknown. A different value does not mean an update — compare it with `GetVersion` |
 | `GetVersion(ctx) → string` | `Version()` | Full version of the installation, such as `3.4.1-dev.47`; a build without the manifest of the installation gives only the major version |
+| `GetRecentProjectManager(ctx) → ICamIpcRecentProjectManager*` | `GetRecentProjectManager()` | Recent projects as the Open menu lists them; mirrors `ICamApiApplication.GetRecentProjectManager` — see [below](#recent-projects) |
 | `GetTheme`, `GetThemes`, `SetTheme`, `GetNotificationManager`, `GetUserAccount`, `GetLicenseInfo`, `GetMaterialRegistry` | see [below](#themes-notifications-account-license-materials) | |
 
 ### Differences from ICamApiApplication
@@ -240,6 +242,54 @@ IPC-specific notes from the IDL:
 
 ---
 
+## Recent projects
+
+IPC views of `ICamApiRecentProjectManager`, `ICamApiRecentProjectList` and `ICamApiRecentProjectInfo` — the recent projects as the Open menu of ENCY lists them, the latest first; see the CAMAPI page on [recent projects](../api/application.md#recent-projects) for what they mean. The manager comes from `ICamIpcApplication.GetRecentProjectManager(ctx)` (helper `appCom.GetRecentProjectManager()`). Every read is a method with `TExecuteContext` instead of a property, and every object has `GetInstanceId()`.
+
+| Interface | Method | Helper | Description |
+|---|---|---|---|
+| `ICamIpcRecentProjectManager` | `GetProjects(ctx) → ICamIpcRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamIpcApplication.OpenProject` with `addToReOpen` puts the project it opens on top |
+| `ICamIpcRecentProjectList` | `GetCount(ctx) → integer` | `GetCount()` | Number of projects |
+| | `GetItem(index, ctx) → ICamIpcRecentProjectInfo*` | `GetItem(index)` | Project by its index from 0, the latest first; nil (an `IsNull` wrapper) for an index outside the list. Stands for the indexed property `Item[Index]` of CAMAPI |
+| | — | `EnumerateProjects()` | Iterates the projects, the latest first; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
+| `ICamIpcRecentProjectInfo` | `GetFileName(ctx) → string` | `GetFileName()` | File the Open menu opens for the project, the value `ICamIpcApplication.OpenProject` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
+| | `GetProjectId(ctx) → string` | `GetProjectId()` | Identifier of the project, the same as `ICamIpcProject.GetId` ([project.md](project.md#icamipcproject)); empty when the list does not keep it |
+| | `GetLocation(ctx) → TCamApiRecentProjectLocation` | `GetLocation()` | Where the project lies: `rplLocal`, `rplExternalSource` or `rplCloud` — see [`TCamApiRecentProjectLocation`](../api/application.md#tcamapirecentprojectlocation) |
+| | `GetSourceFileName(ctx) → string` | `GetSourceFileName()` | File the project comes from, as the Open menu shows it, the same as `ICamIpcProject.GetFilePath` of the opened project: the file on the external source for `rplExternalSource`, the same as `GetFileName` otherwise |
+
+How it differs from CAMAPI:
+
+- **The list and its projects are released when the active project changes**; the manager lives as long as the application. Take a new list with `GetProjects` after `OpenProject`.
+- The helpers of the list and of a project carry `Get` in their names (`GetCount()`, `GetItem(index)`, `GetFileName()`, ...), unlike the CAMAPI helpers (`Count()`, `Item(index)`, `FileName()`, ...). They throw on `rsError`; the string getters give `""` for nil.
+- `TCamApiRecentProjectLocation` is the CAMAPI enum: it comes from the `CAMAPI.Application` namespace.
+- `ICamIpcPrimeViewModel.GetRecentProjects` ([ui.md](ui.md#icamipcprimeviewmodel)) is a different call of the prime: it returns the reopen list as JSON.
+
+```csharp
+using CAMAPI.Application;   // TCamApiRecentProjectLocation
+using CAMAPI.DotnetHelper;
+using CAMIPC.DotnetHelper;
+
+// appCom: ComWrapper<ICamIpcApplication>, see connection.md
+using var recentCom = appCom.GetRecentProjectManager();   // lives as long as the application
+string fileToOpen = "";
+using (var projectsCom = recentCom.GetProjects())          // a new snapshot each call, the latest first
+{
+    foreach (var projectCom in projectsCom.EnumerateProjects())
+    {
+        if (projectCom.GetLocation() == TCamApiRecentProjectLocation.rplLocal)
+        {
+            fileToOpen = projectCom.GetFileName();          // the value OpenProject takes
+            break;
+        }
+    }
+}
+
+if (fileToOpen != "")
+    appCom.OpenProject(fileToOpen, addToReOpen: true);    // releases the lists taken before: take a new one after it
+```
+
+---
+
 ## ICamIpcPaths
 
 Exposed directly on `ICamIpcApplication.Paths` (helper `appCom.Paths()`). Contains the same path properties as the in-process `ICamApiPaths`, plus the IPC identifier of the object. The members take no `TExecuteContext`; `PathsHelper` has a method of the same name for each (`GetInstanceId()`, `MainProgramFolder()`, `TryReducePath(fullPath)`, ...).
@@ -325,7 +375,7 @@ The group mirrors carry the fields of their group, each as `Get…` / `Set…` w
 
 | Mirror | Fields |
 |---|---|
-| `ICamIpcExtensionTypeInfoUtility` | `Caption` (text on the utility button), `HintText`, `IconPath` (icon shown in the drop-down menu), `LoaderExtensionIdent` (utility runner that executes the utility), `AutoRun` (the utility runs when ENCY starts, unless the library or the utility is disabled) |
+| `ICamIpcExtensionTypeInfoUtility` | `Caption` (text on the utility button), `HintText`, `IconPath` (icon shown in the drop-down menu), `LoaderExtensionIdent` (utility runner that executes the utility), `AutoRun` (the utility runs when ENCY starts, unless the library or the utility is disabled), `Arguments` (command line the utility of an executable library starts the executable with; as in `IExtensionTypeInfoUtility.Arguments`, `${camLauncherPath}` stands for the launcher of the ENCY that starts it, `${camPid}` for the process id of that ENCY, `${extensionJsonFolder}` for the folder of the settings file of the library) |
 | `ICamIpcExtensionTypeInfoUtilityRunner` | `FilterTypes` (filter of the file selection window), `VisibleInEditor` (the runner can be chosen in the utility editor) |
 | `ICamIpcExtensionTypeInfoGeomCLDataConverter` | `FilterType` (`"all"` or `"exact"` operation types), `OperationTypes` (`IListString*`) |
 | `ICamIpcExtensionTypeInfoModelFormerItems` | `FilterType` (`"all"` — every operation, `"exact"` — only `OperationTypes`), `OperationTypes` (`IListString*`), `ModelFormerTypes` (`IListString*` of the tabs of the model panel: `"job_assignment"`, `"part"`, `"restrictions"`, `"workpiece"`) |

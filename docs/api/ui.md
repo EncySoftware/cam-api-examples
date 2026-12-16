@@ -355,12 +355,13 @@ helper class `VisibilityManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode |
-| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab |
+| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode; `false` for a mode or object outside its enumeration |
+| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab. A mode or object outside its enumeration changes nothing |
 | `GetMachineCSHidden()` / `SetMachineCSHidden(value)` | The active coordinate systems the machine shows are hidden whatever the display settings, as the built-in item properties window hides them while it shows the coordinate system of an item. Not saved: set it back to `false` when done. Stays `false` while no machine is shown |
 | `GetModelItemEditingMode()` / `SetModelItemEditingMode(value)` | The mode of editing model items that the built-in item properties window turns on while it is open: the selected items of the model formers of the operation are shown even where the display of their former is off, and curves are picked through the model. Not saved: set it back to `false` when done |
 | `GetActiveCSVisible()` / `SetActiveCSVisible(value)` | The axes of the active coordinate system are shown in the 3D view. The same setting as the "Active coordinate system" option of the application settings: **global for all work modes and saved with the settings** — set it back to the value read before when done |
 | `GetGroundPlaneVisible()` / `SetGroundPlaneVisible(value)` | The ground plane is shown in the 3D view. The same setting as the "Environment" item of the view cube menu: **global and saved with the settings** — set it back to the value read before when done |
+| `GetObjectColored(mode, objectType)` / `SetObjectColored(mode, objectType, isColored)` (throw) · `TryGetObjectColored(mode, objectType, out status)` / `TrySetObjectColored(mode, objectType, isColored, out status)` | The items of `objectType` are drawn in the work mode in their own colors: `true` draws each item in its own color, `false` draws all of them in the one color of the display settings of the object. The single color option of the display settings is the reverse of this value. Only `awoGeomModel`, `awoMachiningResult`, `awoTool` and `awoToolPath` have this setting: for another object, or a mode or object outside its enumeration, the call fails (`rsError`) and `SetObjectColored` changes nothing, while `GetObjectVisibility` / `SetObjectVisibility` take any object. Setting it changes the display setting itself: **global for all projects and saved with the settings** — set it back to the value read before when done. Raw: `GetObjectColored(mode, objectType, out TResultStatus) → boolean`, `SetObjectColored(mode, objectType, isColored, out TResultStatus)` |
 
 `ICamApiViewPort.SaveImage` draws the view with `ActiveCSVisible` and `GroundPlaneVisible` as they are.
 
@@ -379,17 +380,24 @@ using var visCom = mainFormCom.GetVisibilityManager();
 visCom.SetObjectVisibility(TMainWorkMode.mwmModel, TWorkObject.awoFixtures, false);
 bool toolShown = visCom.GetObjectVisibility(TMainWorkMode.mwmMachining, TWorkObject.awoTool);
 
-// Global display setting: restore what the user had
+// Global display settings: restore what the user had
 bool groundWas = visCom.GetGroundPlaneVisible();
+bool toolPathColoredWas = visCom.GetObjectColored(TMainWorkMode.mwmMachining, TWorkObject.awoToolPath);
 visCom.SetGroundPlaneVisible(false);
+visCom.SetObjectColored(TMainWorkMode.mwmMachining, TWorkObject.awoToolPath, false);   // one color
 try
 {
     // ... e.g. ICamApiViewPort.SaveImage ...
 }
 finally
 {
+    visCom.SetObjectColored(TMainWorkMode.mwmMachining, TWorkObject.awoToolPath, toolPathColoredWas);
     visCom.SetGroundPlaneVisible(groundWas);
 }
+
+// An object without the setting: the Try variant reports it instead of throwing
+visCom.TryGetObjectColored(TMainWorkMode.mwmModel, TWorkObject.awoPart, out var status);
+// status.Code is TResultStatusCode.rsError: the part has no such setting
 ```
 
 ---
@@ -402,8 +410,8 @@ helper class `FiltersManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetFilterEnabled(filterType)` | Whether the filter type is enabled |
-| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type; the change applies to the 3D view at once |
+| `GetFilterEnabled(filterType)` | Whether the filter type is enabled; `false` for a filter type outside its enumeration |
+| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type; the change applies to the 3D view at once. A filter type outside its enumeration changes nothing |
 
 `TWorkFilterType`: `awfGroup` (groups) · `awfPoint` (points) · `awfCurve` (curves) · `awfMesh`
 (meshes) · `awfFace` (faces) · `awfEdge` (edges) · `awfVertex` (vertices).

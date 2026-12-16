@@ -32,7 +32,7 @@ Most IPC interfaces have two systematic additions compared to their CAMAPI count
 
 ### GetInstanceId()
 
-IPC interfaces expose a `GetInstanceId(): string` method. This returns a unique runtime identifier for the COM proxy object. It is used internally by the IPC transport to route calls to the correct host-side object. You do not normally need to call this from extension code. `ICamIpcCurve`, `ICamIpcCurve5D` and `ICamIpcMeshList` do not have it.
+IPC interfaces expose a `GetInstanceId(): string` method. This returns a unique runtime identifier for the COM proxy object. It is used internally by the IPC transport to route calls to the correct host-side object. You do not normally need to call this from extension code. `ICamIpcCurve`, `ICamIpcCurve5D`, `ICamIpcMeshList` and the callback interface `ICamIpcHandlerSelectionChanged` do not have it.
 
 ### TExecuteContext parameter
 
@@ -67,6 +67,7 @@ Some IPC members have no context and report a refusal by throwing — for exampl
 | `ICamApiFaceGeometryEntity` | `ICamIpcFaceGeometryEntity` |
 | `ICamApiCurveGeometryEntity` | `ICamIpcCurveGeometryEntity` |
 | `ICamApiPmiGeometryEntity` | `ICamIpcPmiGeometryEntity` |
+| `ICamApiPmiDrawnText` / `ICamApiPmiAssociationList` / `ICamApiPmiAssociation` | `ICamIpcPmiDrawnText` / `ICamIpcPmiAssociationList` / `ICamIpcPmiAssociation` |
 | `ICamApiHandlerSelectionChanged` | `ICamIpcHandlerSelectionChanged` |
 | `ICAMAPIGeomLibrary` | `ICamIpcGeomLibrary` |
 | `ICAMAPIGeometryImporter` | `ICamIpcGeometryImporter` |
@@ -148,6 +149,8 @@ Mirrors `ICAMAPIGeometryModel`. Obtained from the project: `projectCom.GeomModel
 | `AddScadDrawing(parent, name, matrix, out status)` | `AddScadDrawing(parent, name, matrix, ref ctx)` | — |
 | `CreateNesting(sourceNode, out status)` | `CreateNesting(sourceNode, ref ctx)` | `NestingHelper.CreateNesting(sourceNodeCom)` — see [§14](#14-icamipcnesting--nesting-of-a-node) |
 | `SetVisibleByFullNames(fullNames, visible, out status)` | `SetVisibleByFullNames(fullNames, visible, ref ctx)` | `SetVisibleByFullNames(names, visible)` (takes `IEnumerable<string>`) |
+| `RegisterHandler(handlerIdent, handler, events, out status)` — `ICamApiEventHandler`, `events` filters the event names | `RegisterHandler(handlerIdent, handler, listener, ref ctx)` — `ICamIpcEventHandler` and the `ICamIpcEventListener` that delivers the events; no event filter | `RegisterHandler(handlerIdent, handler, listener)` — see [below](#observing-selection-changes) |
+| `UnregisterHandler(handlerIdent, out status)` | `UnregisterHandler(handlerIdent, ref ctx)` | `UnregisterHandler(handlerIdent)` |
 
 Methods that are **identical** between CAMAPI and CAMIPC: `DeselectAll()`.
 
@@ -288,7 +291,7 @@ IPC mirror of `ICamApiShapeAnalyzer` ([`../api/geometry.md`](../api/geometry.md#
 - `ICamIpcShapeAnalyzer` — `CreateFaceList()`, `BuildFaceInfo(face, tolerance)` → `ICamIpcShapeFaceInfo`, `BuildBodyInfo(faces, tolerance)` → `ICamIpcShapeBodyInfo` (pass all faces of a solid).
 - `ICamIpcShapeFaceInfo` and `ICamIpcShapeBodyInfo` have the members of their CAMAPI counterparts; the surface kind is `TCamIpcSurfaceKind`.
 
-All add `GetInstanceId()`. Helpers: `ShapeAnalyzerHelper` (`CreateFaceList()`, `BuildFaceInfo(faceCom, tolerance)`, `BuildBodyInfo(facesCom, tolerance)`), `ShapeFaceInfoHelper` and `ShapeBodyInfoHelper` (one helper per property, plus `GetVector()` and, for a body, `GetDistanceHistogram()`).
+All add `GetInstanceId()`. Helpers: `ShapeAnalyzerHelper` (`CreateFaceList()`, `BuildFaceInfo(faceCom, tolerance)`, `BuildBodyInfo(facesCom, tolerance)`), `ShapeFaceInfoHelper` and `ShapeBodyInfoHelper` (one helper per scalar property, `GetNormalizedInertia()` returning the moments and, for a body, `GetPrincipalInertia(…)` and `GetFaceCountByKind(kind)`). `VectorSize`/`VectorValue[i]` and, for a body, `DistanceHistogramBinCount`/`DistanceHistogramBin[i]` have no helpers of their own: `GetVector()` and `GetDistanceHistogram()` return them as a `double[]`.
 
 > `EdgeAnalyzerHelper.GetSingleton` and `ShapeAnalyzerHelper.GetSingleton` are both extension methods of `ComWrapper<ICamIpcApplication>`; with both helper classes in scope, `applicationCom.GetSingleton()` is ambiguous — call them as static methods.
 
@@ -329,7 +332,7 @@ Methods `StartCurve3D`, `StopCurve`, `CutTo3D` all take an additional `ref TExec
 
 ### ICamIpcCurveArcsReceiver
 
-`ArcTo3D(pc, ep, r, ref ctx)` and `AddCircle(pc, r, ref ctx)` both take an additional `ref TExecuteContext` for the same reason. `r` is the signed radius: positive counterclockwise, negative clockwise.
+`ArcTo3D(pc, ep, R, ref ctx)` and `AddCircle(pc, R, ref ctx)` both take an additional `ref TExecuteContext` for the same reason. `R` is the signed radius: positive counterclockwise, negative clockwise.
 
 ### ICamIpcAbstractCurve and ICamIpcAbstractNurbsCurve
 

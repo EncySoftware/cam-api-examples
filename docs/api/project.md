@@ -939,7 +939,11 @@ graph and Update toolpath of one axis at a time. Obtained with
 `operationCom.GetRedundantAxesOptimizer()` (throws when the operation has no redundant axes data);
 it works on the machine of the project. The settings start as the operation keeps them for the
 current axis — the ones its last map was built with, or the window defaults when the axis has no
-map yet — and are written into the operation by `BuildMap` and `BuildGraph`.
+map yet — and are written into the operation by `BuildMap` and `BuildGraph`. Beyond the buttons of
+the window, it gives the machine pose under a point of the map
+([below](#machine-pose-at-a-length-or-a-map-point)), the toolpath the map runs along
+([`ICamApiGeomCLData`](#icamapigeomcldata--the-toolpath-the-map-runs-along)) and the graph of any
+axis without making it current ([`ICamApiRedundantAxisGraph`](#icamapiredundantaxisgraph--the-graph-of-any-axis)).
 
 | Helper method | Description |
 |---|---|
@@ -961,17 +965,24 @@ map yet — and are written into the operation by `BuildMap` and `BuildGraph`.
 | `GetMapInfo()` | `TCamApiRedundantAxesMapInfo` of the current axis; throws when the axis has no map |
 | `GetMapRow(row)` | `TCamApiRedundantAxesMapRow` at `0..RowCount-1`: the axis value the row starts at and the number of its restricted zones. Throws when the axis has no map, the index is out of range or the row is not built |
 | `GetMapZone(row, zone)` | `TCamApiRedundantAxesMapZone` at `0..ZoneCount-1` of the row. Throws when the axis has no map, an index is out of range or the row is not built |
+| `GetMapRange()` | `(double AxisMin, double AxisMax)` — the full range of the map axis; the rows of a cyclic map repeat every 360° within it. Throws when the axis has no map |
 | `BuildGraph()` | Build the graph of the current axis on its map — the Build graph button; the operation toolpath is reset. Throws when the axis has no map, its map is still being built, or no graph can be built on it |
 | `GetGraphPointCount()` | Number of points of the graph of the current axis; `0` when it has no graph, the operation is deleted or the project has changed |
 | `GetGraphPoint(index)` | `TCamApiRedundantAxesGraphPoint` at `0..GraphPointCount-1`. Throws when the index is out of range, the operation is deleted or the project has changed |
+| `GetAxisGraph(index)` | `ComWrapper<ICamApiRedundantAxisGraph>` — the graph of the axis at `0..AxisCount-1`, read without making the axis current. Throws when the index is out of range, the operation is deleted or the project has changed. See [below](#icamapiredundantaxisgraph--the-graph-of-any-axis) |
 | `UpdateToolpath()` | Recalculate the operation along the built graph — the Update toolpath button |
+| `GetGeomCLData()` | `ComWrapper<ICamApiGeomCLData>` — the geometric CLData the map is built on: the lengths of the map, its zones and the graph run along it. Throws when the operation has no toolpath. See [below](#icamapigeomcldata--the-toolpath-the-map-runs-along) |
+| `SetMachineStateAtLength(evaluatorCom, length)` | Put the caller's machine evaluator into the full machine pose at a length of the toolpath, the axes on their graphs; returns `TCamApiRedundantAxesZoneKind`. Throws when the operation has no toolpath or the length is out of `0..FullLength`. See [below](#machine-pose-at-a-length-or-a-map-point) |
+| `TrySetMachineStateAtLength(evaluatorCom, length, out status)` | The same; the error goes to `status` (`TResultStatus`) instead of an exception |
+| `SetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns)` | The same at a point of the map of the current axis: the current axis at `axisValue`, the other axes on their graphs; `turns` is a `TCamApiRedundantAxesTurns`. Throws when the axis has no map or the point is out of it |
+| `TrySetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns, out status)` | The same; the error goes to `status`. An `axisValue` out of `GetMapRange` gives the error and `rzkOutOfLimits` |
 
 | Record | Fields |
 |---|---|
-| `TCamApiRedundantAxesMapInfo` | `RowCount` (a row is a strip of axis values, from the lowest one up), `AxisFrom` (value the first row starts at), `AxisTo` (value the last row ends at), `Cyclic` (rows cover one turn of a rotary axis and repeat every 360° within its limits), `ToolpathLength` (mm; the zones of a row lie between 0 and it) |
+| `TCamApiRedundantAxesMapInfo` | `RowCount` (a row is a strip of axis values, from the lowest one up), `AxisFrom` (value the first row starts at), `AxisTo` (value the last row ends at), `Cyclic` (rows cover one turn of a rotary axis and repeat every 360° within its limits), `ToolpathLength` (mm; the zones of a row lie between 0 and it). For a cyclic map `AxisFrom`..`AxisTo` is that one turn — the full range of the axis is `GetMapRange` |
 | `TCamApiRedundantAxesMapRow` | `AxisValue` (where the row starts; it ends where the next row starts), `ZoneCount` (restricted zones of the row along the toolpath) |
 | `TCamApiRedundantAxesMapZone` | `Kind` (`TCamApiRedundantAxesZoneKind`), `LengthFrom`, `LengthTo` (mm along the toolpath) |
-| `TCamApiRedundantAxesGraphPoint` | `Length` (mm along the toolpath), `AxisValue` (the axis value at that length) |
+| `TCamApiRedundantAxesGraphPoint` | `Length` (mm along the toolpath), `AxisValue` (the axis value at that length — the full value with its turn) |
 
 **`TCamApiRedundantAxesZoneKind`** — why a zone is restricted (the colors of the map). The graph
 may cross `rzkNone` and `rzkA4A6Limits` zones.
@@ -1012,6 +1023,147 @@ for (int r = 0; r < map.RowCount; r++)
 
 optimizerCom.BuildGraph();
 optimizerCom.UpdateToolpath();
+```
+
+#### Machine pose at a length or a map point
+
+The optimizer puts **your own** machine evaluator into the full machine pose the map window shows
+under the cursor. Create the evaluator with `ICamApiMachine.CreateEvaluator` and seed it with
+`InitMachineEvaluator` of the operation (see
+[tools-machine.md](tools-machine.md#icamapimachineevaluator)); axis values you write into it with
+`SetAxisValue` are overwritten. Read the axes afterwards with the evaluator's `GetAxisValue`.
+
+**`SetMachineStateAtLength(evaluator, L)`** — the tool pose of the geometric CLData at the length
+`L` and the axes of the graphs at `L`. The turns of the robot joints are those of the toolpath along
+the graph. Error (the helper throws; `TrySetMachineStateAtLength` returns it in `status`) when the
+operation has no toolpath or `L` is out of `0..FullLength`; an `L` beyond it by 1e-6 mm or less is
+taken at the nearest end.
+
+**`SetMachineStateAtMapPoint(evaluator, L, axisValue, turns)`** — the same at a point of the map of
+the current axis (choose it with `SelectAxis`): the current axis takes `axisValue` instead of its
+graph value, the other axes follow their graphs.
+
+- `axisValue` is the full value of the axis with its turn, as in `GetGraphPoint`. Out of
+  `GetMapRange` it is an error, and `rzkOutOfLimits` is returned. A row of a cyclic map covers one
+  turn (`AxisFrom`..`AxisTo`) and repeats every 360° within `GetMapRange`.
+- `turns` tells where the turns of the robot joints come from. It does not apply to the map axis:
+  its turn is in `axisValue`. With `ratEvaluator` the joint A1 is taken nearest to A1 of the
+  evaluator and then put in its limits by full turns, so a step across the A1 seam keeps A1 on the
+  side of the evaluator — walk in small steps to follow the seam as the map does.
+- It is also an error when the axis has no map.
+
+**`TCamApiRedundantAxesTurns`** — where `SetMachineStateAtMapPoint` takes the turns of the robot
+joints from:
+
+| Value | Meaning |
+|---|---|
+| `ratToolpath` (0) | As on the toolpath along the graph at the same length |
+| `ratEvaluator` (1) | Nearest to the axes the evaluator holds before the call |
+
+**Returned state of the pose** (`TCamApiRedundantAxesZoneKind`):
+
+| Value | Meaning |
+|---|---|
+| `rzkOutOfReach` | The machine has no solution; the axes are **not** set |
+| `rzkSingularity1` / `rzkSingularity3` / `rzkSingularity5` | Singularity of the robot axis 1 / 3 / 5 |
+| `rzkOutOfLimits` | An axis is out of its limits; the axes stay as calculated, rotary axes only get full turns |
+| `rzkA4A6Limits` | `SetMachineStateAtLength`: a robot axis that can turn over is closer to one of its limits than 0.4 × (its range + 10°) — where the graph looks for overturns. `SetMachineStateAtMapPoint`: as the map shows it — the map counts most of a turn of such an axis as near its limits, so it comes on free points of the map too |
+| `rzkNone` | Otherwise |
+
+> Collisions and the normal deviation are **not checked**: `rzkNone` does not mean the map has no
+> zone there — read the zones with `GetMapRow` / `GetMapZone`.
+
+```csharp
+using var optimizerCom = opCom.GetRedundantAxesOptimizer();
+optimizerCom.SelectAxis(0);
+if (!optimizerCom.HasMap())
+    optimizerCom.BuildMap();
+
+// Your own evaluator, seeded with the state of the operation
+using var machineCom = projectCom.Machine();
+using var evaluatorCom = machineCom.CreateEvaluator();
+opCom.InitMachineEvaluator(evaluatorCom);
+
+using var geomCLDataCom = optimizerCom.GetGeomCLData();
+double fullLength = geomCLDataCom.GetFullLength();
+double midLength = fullLength / 2;
+
+// Machine pose along the graphs in the middle of the toolpath
+TCamApiRedundantAxesZoneKind state = optimizerCom.SetMachineStateAtLength(evaluatorCom, midLength);
+
+// Machine pose at a point of the map: the current axis at 30 (full value with its turn),
+// the other axes on their graphs
+var (axisMin, axisMax) = optimizerCom.GetMapRange();
+double axisValue = Math.Clamp(30.0, axisMin, axisMax);
+state = optimizerCom.TrySetMachineStateAtMapPoint(evaluatorCom, midLength, axisValue,
+    TCamApiRedundantAxesTurns.ratToolpath, out var status);
+if (status.Code == TResultStatusCode.rsError)
+    Console.WriteLine(status.Description);
+else if (state != TCamApiRedundantAxesZoneKind.rzkOutOfReach)   // rzkOutOfReach: the axes are not set
+{
+    for (int i = 0; i < evaluatorCom.AxisCount(); i++)
+        Console.WriteLine($"{evaluatorCom.GetAxisInfo(i).Name} = {evaluatorCom.GetAxisValue(i)} ({state})");
+}
+
+// Walk along the map at a fixed axis value in small steps, keeping the joint turns of the previous pose
+for (double length = 0; length <= fullLength; length += 1.0)
+{
+    state = optimizerCom.SetMachineStateAtMapPoint(evaluatorCom, length, axisValue,
+        TCamApiRedundantAxesTurns.ratEvaluator);
+    // read the axes of the pose here
+}
+```
+
+#### ICamApiGeomCLData — the toolpath the map runs along
+
+The geometric CLData of the operation — its toolpath before it is turned into machine moves.
+Obtained with `optimizerCom.GetGeomCLData()`. It is a **snapshot taken at the call**: after the
+operation is recalculated, get it again. Lengths run in mm from the start of the toolpath; poses are
+in the global coordinate system.
+
+| Helper method (`GeomCLDataHelper`) | Returns | Description |
+|---|---|---|
+| `GetFullLength()` | `double` | Length of the toolpath, mm (IDL property `FullLength`) |
+| `GetPose(length)` | `TST3DMatrix` | Tool pose at the length: the origin (`vT`) is the tool tip, Z (`vZ`) is the tool axis, X (`vX`) is the lead direction of a 6-axis toolpath or the tangent otherwise. A length out of `0..FullLength` is taken at the nearest end |
+| `FindNearestLength(point, direction)` | `(double Length, double Distance)` | Length of the toolpath point nearest to `point` (`TST3DPoint`), and the distance to it, mm. When the toolpath passes the point more than once, the pass whose direction of motion is closest to `direction` is taken; with a zero `direction`, the first pass. IDL: `FindNearestLength(Point, Direction, out Distance)` returns the length |
+
+```csharp
+using var geomCLDataCom = optimizerCom.GetGeomCLData();
+TST3DMatrix pose = geomCLDataCom.GetPose(geomCLDataCom.GetFullLength() / 2);   // pose.vT = tool tip
+
+// Length of the toolpath nearest to a point; zero direction = the first pass
+var (nearestLength, distance) = geomCLDataCom.FindNearestLength(
+    new TST3DPoint { X = 10, Y = 20, Z = 5 }, new TST3DPoint());
+
+// The machine there, with the evaluator from the snippet above
+var nearestState = optimizerCom.SetMachineStateAtLength(evaluatorCom, nearestLength);
+```
+
+#### ICamApiRedundantAxisGraph — the graph of any axis
+
+The graph of one axis of the optimizer: the axis value along the toolpath. Obtained with
+`optimizerCom.GetAxisGraph(index)` for any axis at `0..AxisCount-1`; reading it does not change
+`CurrentAxis`, so the graphs of the other axes can be read while one axis is current. The object
+reads the graph the operation has at each call, so after `BuildGraph` it gives the new points.
+
+| Helper method (`RedundantAxisGraphHelper`) | Returns | Description |
+|---|---|---|
+| `GetAxisName()` | `string` | Name of the axis, as on its tab; empty when the operation is deleted or the project has changed (IDL property `AxisName`) |
+| `GetPointCount()` | `int` | Number of points of the graph; `0` when the axis has no graph, the operation is deleted or the project has changed (IDL property `PointCount`) |
+| `GetPoint(index)` | `TCamApiRedundantAxesGraphPoint` | Point at `0..PointCount-1`: the length along the toolpath, mm, and the axis value there. Throws when the index is out of range, the operation is deleted or the project has changed |
+
+```csharp
+// The graphs of all axes; the current axis stays as it is
+for (int a = 0; a < optimizerCom.GetAxisCount(); a++)
+{
+    using var graphCom = optimizerCom.GetAxisGraph(a);
+    string axisName = graphCom.GetAxisName();
+    for (int i = 0; i < graphCom.GetPointCount(); i++)
+    {
+        var point = graphCom.GetPoint(i);
+        Console.WriteLine($"{axisName}: {point.Length} mm -> {point.AxisValue}");
+    }
+}
 ```
 
 ### Operation events

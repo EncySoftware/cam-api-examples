@@ -1,9 +1,9 @@
 # MachineKit Files — CAMAPI Reference
 
-> Create, open and edit tool library files (`.mKit`) from an extension: components (tools, adapters, custom tools), standalone connections, numeric parameters, plug and sockets, imported models and their recognition. Works on files, not on the tool library window or the project.
+> Create, open and edit tool library files (`.mKit`) from an extension: components (tools, adapters, custom tools), standalone connections, numeric parameters, plug and sockets and their placement, imported models and their recognition. A kit of its own works on a file, apart from the tool library window and the project; the kit of a registered library edits that library as the library window and the tool search see it.
 
 **Namespace:** `CAMAPI.MachineKit`
-**Helper:** `MachineKitHelper` (`CAMAPI.DotnetHelper`); the accessor `GetMachineKitManager` is in `ApplicationHelper`
+**Helper:** `MachineKitHelper` (`CAMAPI.DotnetHelper`); the accessor `GetMachineKitManager` is in `ApplicationHelper`, the accessor `GetKit` of a registered library in `ToolAssembliesHelper`
 **Over IPC:** the same API with the same helper names — see [`../ipc/machine-kit.md`](../ipc/machine-kit.md)
 **Example:** [`MachineKit/ExtensionMachineKitNet`](../../MachineKit/ExtensionMachineKitNet/project/main/MachineKitExample.cs)
 
@@ -13,33 +13,36 @@
 
 1. [What a session is](#1-what-a-session-is)
 2. [ICamApiMachineKitManager](#2-icamapimachinekitmanager)
-3. [Session state and lifecycle](#3-session-state-and-lifecycle)
-4. [Components and connections](#4-components-and-connections)
-5. [Parameters, codes and options](#5-parameters-codes-and-options)
-6. [Plug and sockets](#6-plug-and-sockets)
-7. [Models and recognition](#7-models-and-recognition)
-8. [Enum reference](#8-enum-reference)
-9. [Full example](#9-full-example)
-10. [Errors](#10-errors)
-11. [Pitfalls](#11-pitfalls)
+3. [The kit of a registered library](#3-the-kit-of-a-registered-library)
+4. [Session state and lifecycle](#4-session-state-and-lifecycle)
+5. [Components and connections](#5-components-and-connections)
+6. [Parameters, codes and options](#6-parameters-codes-and-options)
+7. [Plug and sockets](#7-plug-and-sockets)
+8. [Models and recognition](#8-models-and-recognition)
+9. [Enum reference](#9-enum-reference)
+10. [Full example](#10-full-example)
+11. [Errors](#11-errors)
+12. [Pitfalls](#12-pitfalls)
 
 ---
 
 ## 1. What a session is
 
-- `CreateKit` and `OpenKit` give an `ICamApiMachineKit` — an editing session for one `.mKit` file. Every change stays in memory until `Save`.
-- A session is detached: it is not connected to the tool library window, to a project or to a machine. A saved file is not registered in the library catalog and is not added to the project. There is no `SaveAs`.
+- `ICamApiMachineKit` is an editing session for one `.mKit` file. Every change stays in memory until `Save`. A session is one of two kinds:
+  - **A kit of its own** — from `CreateKit` or `OpenKit` of `ICamApiMachineKitManager`. It is not connected to the tool library window, to a project or to a machine. A saved file is not registered in the library catalog and is not added to the project. There is no `SaveAs`.
+  - **The kit of a registered library** — from `GetKit` of `ICamApiComponentLibrary` ([§3](#3-the-kit-of-a-registered-library)). It edits the library itself: the library window, the component libraries and the tool search see every change at once.
+- Both kinds have the same methods; `Save`, `Reload`, `Close` and `IsModified` behave differently ([§4](#4-session-state-and-lifecycle)).
 - Files with constructions are not supported: `OpenKit` rejects them, as well as files of a newer format version.
 - Components, connections and model resources are addressed by **local IDs** — GUID strings (`{...}`; accepted without braces too). The empty string means "no ID". A local ID stays the same after `Save` and `OpenKit`.
 - `GetRemoteID` returns the origin/revision ID. It may change after editing and does not replace the local ID.
 - Every call must run on the CAM application thread. In `IExtensionUtility.Run` and the other entry points ENCY calls you on it; a WPF window on its own thread must marshal the calls back.
-- The helpers throw `InvalidOperationException` with the ENCY message when a call fails; `Try*` variants return `false` and the status instead. See [§10](#10-errors).
+- The helpers throw `InvalidOperationException` with the ENCY message when a call fails; `Try*` variants return `false` and the status instead. See [§11](#11-errors).
 
 ---
 
 ## 2. ICamApiMachineKitManager
 
-Factory of sessions. One manager per call site; dispose it.
+Factory of kits of their own. It does not register files in the library catalog; a registered library is edited through its kit ([§3](#3-the-kit-of-a-registered-library)). One manager per call site; dispose it.
 
 ```csharp
 using CAMAPI.MachineKit;
@@ -53,7 +56,7 @@ using var manager = applicationCom.GetMachineKitManager();   // ComWrapper<ICamA
 |---|---|---|
 | `GetMachineKitManager()` on `ComWrapper<ICamApiApplication>` | `ComWrapper<ICamApiMachineKitManager>` | The manager of `.mKit` sessions |
 | `CreateKit(fileName)` | `ComWrapper<ICamApiMachineKit>` | New empty kit in memory. The extension is `.mKit`, the folder exists, the file does not exist yet; `Save` creates it |
-| `OpenKit(fileName, readOnly = true)` | `ComWrapper<ICamApiMachineKit>` | Open an existing file. Read-only by default — pass `false` to edit |
+| `OpenKit(fileName, readOnly = true)` | `ComWrapper<ICamApiMachineKit>` | Open an existing file in a session of its own. Read-only by default — pass `false` to edit. The file of a registered library opens here only read-only, as a snapshot of the file; edit the library through its kit ([§3](#3-the-kit-of-a-registered-library)) |
 | `GetSupportedComponentTypes()` | `IReadOnlyList<TMachineKitComponentType>` | Component types `CreateComponent` accepts |
 | `GetSupportedConnectionTypes()` | `IReadOnlyList<TMachineKitConnectionType>` | Connection types `CreateConnection` accepts |
 
@@ -61,23 +64,64 @@ using var manager = applicationCom.GetMachineKitManager();   // ComWrapper<ICamA
 
 ---
 
-## 3. Session state and lifecycle
+## 3. The kit of a registered library
+
+A component library registered in ENCY (the libraries of the library window, see [tool assemblies](tools-machine.md#tool-assemblies)) is edited through its kit: the session the library window and the tool search use. Every `ICamApiMachineKit` helper of this page works on it.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `GetKit()` on `ComWrapper<ICamApiComponentLibrary>` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections. Read-only when the library is. Not available for the machine kit (`MachineKit()` of `ICamApiMachineTools`). Main thread of CAM only |
+
+> **Direct access (IDL):** `ICamApiComponentLibrary.GetKit(out ResultStatus)` in `CAMAPI.ToolAssemblies`. A library comes from `ICamApiComponentsFramework.CreateLibrary` or from `Open()` of an entry of `ICamApiComponentLibraryManager` — see [tools-machine.md](tools-machine.md#icamapicomponentsframework--icamapicomponentlibrarymanager--icamapicomponentlibraryinfo).
+
+How it differs from a kit of its own:
+
+- It edits the library itself: the library window, the component libraries and the tool search see every change at once, and the library window takes the changes into its undo history while it shows the library.
+- `IsModified` tells whether the library differs from its file, whoever changed or saved it.
+- `Save` writes the library, with the changes made in the library window.
+- `Reload` is not available: it would discard the changes of the library window too.
+- `Close` cannot discard the changes — the library stays in use. It saves them, as the library window does when it closes, and the kit stays open when that save fails. Releasing the kit without `Close` saves too.
+- `OpenKit` of the file of a registered library gives a read-only snapshot of the file, not this session.
+
+```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.MachineKit;
+using CAMAPI.ToolAssemblies;
+
+using var manager = applicationCom.GetMachineKitManager();
+using var frameworkCom = applicationCom.ComponentsFramework();
+
+// A new personal library, registered and enabled; an existing one comes from LibraryManager().Libraries()
+using var libraryCom = frameworkCom.CreateLibrary(libraryPath);
+using var kit = libraryCom.GetKit();
+
+using var source = manager.OpenKit(sourcePath);   // read-only kit of its own
+foreach (var id in source.GetComponents())
+    kit.CopyFrom(source, id);                     // the library window and the tool search see the copy at once
+source.Close();
+
+kit.Close();                                      // saves the library
+```
+
+---
+
+## 4. Session state and lifecycle
 
 | Helper method | Returns | Description |
 |---|---|---|
 | `FileName()` | `string` | Path of the `.mKit` file |
-| `IsReadOnly()` | `bool` | The session cannot be changed: opened read-only, or the file itself is read-only |
-| `IsModified()` | `bool` | There are unsaved changes. Also `true` when the session fails to tell |
+| `IsReadOnly()` | `bool` | The session cannot be changed: opened read-only, the file itself is read-only, or the kit of a read-only library |
+| `IsModified()` | `bool` | There are unsaved changes. Also `true` when the session fails to tell. For the kit of a library: the library differs from its file, whoever changed or saved it |
 | `IsClosed()` | `bool` | `true` after `Close` |
-| `Save()` | `void` | Write the session to its file. For a kit from `CreateKit` it never overwrites a file that appeared at the path meanwhile |
-| `Reload()` | `void` | Re-read the last saved state, discarding unsaved changes. The session stays open. Fails for a new kit before its first `Save` |
-| `Close()` | `void` | Discard unsaved changes and end the session. Never saves |
+| `Save()` | `void` | Write the session to its file. For a kit from `CreateKit` it never overwrites a file that appeared at the path meanwhile. The kit of a library writes the library, with the changes made in the library window |
+| `Reload()` | `void` | Re-read the last saved state, discarding unsaved changes. The session stays open. Fails for a new kit before its first `Save`. Not available for the kit of a library |
+| `Close()` | `void` | End the session. A kit of its own discards unsaved changes and never saves. The kit of a library saves them, and stays open when that save fails |
 
-> **Direct access (IDL):** `FileName`, `IsReadOnly`, `IsModified` and `IsClosed` are read-only properties of `ICamApiMachineKit`. Every other helper of this page calls the `ICamApiMachineKit` method of the same name, which ends with `out ResultStatus`; the `Try*` helpers call the method of the name without `Try`. In the IDL no parameter has a default value, `CreateComponentFromModel` and `CreateComponentWithModel` always have `out RecognitionStatus` before `out ResultStatus`, a source kit is an `ICamApiMachineKit` and list results are `IListString` (`CAMAPI.Generic.List`).
+> **Direct access (IDL):** `FileName`, `IsReadOnly`, `IsModified` and `IsClosed` are read-only properties of `ICamApiMachineKit`. Every other helper on `ComWrapper<ICamApiMachineKit>` calls the `ICamApiMachineKit` method of the same name, which ends with `out ResultStatus`; the `Try*` helpers call the method of the name without `Try`. In the IDL no parameter has a default value, `CreateComponentFromModel` and `CreateComponentWithModel` always have `out RecognitionStatus` before `out ResultStatus`, a source kit is an `ICamApiMachineKit` and list results are `IListString` (`CAMAPI.Generic.List`).
 
-- `Close` and `Dispose` are separate: `Close` ends the session, `Dispose` releases the wrapper. Neither saves.
+- `Close` and `Dispose` are separate: `Close` ends the session, `Dispose` releases the wrapper. For a kit of its own neither saves; the kit of a library saves on `Close`, and when it is released without `Close` ([§3](#3-the-kit-of-a-registered-library)).
 - `Save` writes a temporary file next to the target, checks that it loads and only then replaces the target; a failed `Save` leaves the old file.
-- `Save` of an opened kit fails when the file on disk changed after `OpenKit` (or after the last `Save` / `Reload`) — for example, another session saved it — and when the file was deleted. `Reload` drops your unsaved changes; make them again and save.
+- `Save` of a kit from `OpenKit` fails when the file on disk changed after `OpenKit` (or after the last `Save` / `Reload`) — for example, another session saved it — and when the file was deleted. `Reload` drops your unsaved changes; make them again and save.
 
 ```csharp
 using var kit = manager.OpenKit(kitPath, readOnly: false);
@@ -89,7 +133,7 @@ kit.Close();
 
 ---
 
-## 4. Components and connections
+## 5. Components and connections
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -111,7 +155,7 @@ kit.Close();
 
 - `CopyFrom`, `ImportConnection` and `SyncConnection` take a source session from `CreateKit` / `OpenKit`; it may be read-only and must stay open during the call. Components of internal classes outside `TMachineKitComponentType` cannot be copied.
 - Calling `CopyFrom` again makes one more copy; it does not update the previous one. The copied model does not depend on the source session, even before the destination is saved.
-- `GetToolSubtype` of a custom turning tool is the insert family (`mkctSingleEndInsert` … `mkctTurnedDoubleEndInsert`); the holder family is the `HolderType` option ([§5](#5-parameters-codes-and-options)).
+- `GetToolSubtype` of a custom turning tool is the insert family (`mkctSingleEndInsert` … `mkctTurnedDoubleEndInsert`); the holder family is the `HolderType` option ([§6](#6-parameters-codes-and-options)).
 
 ```csharp
 using var library = manager.OpenKit(libraryPath);                    // read-only source
@@ -128,7 +172,7 @@ library.Close();
 
 ---
 
-## 5. Parameters, codes and options
+## 6. Parameters, codes and options
 
 ### Numeric parameters
 
@@ -140,7 +184,7 @@ library.Close();
 
 - Lengths are in mm. The `Angle` of a conical mill is in degrees.
 - A value must be finite and fit a single-precision float; an unknown key is an error.
-- A component checks each `SetParameter` against its current values, so the order matters: set lengths before the diameters that depend on them (see the sleeve in [§9](#9-full-example)). Unset parameters keep the defaults of the type.
+- A component checks each `SetParameter` against its current values, so the order matters: set lengths before the diameters that depend on them (see the sleeve in [§10](#10-full-example)). Unset parameters keep the defaults of the type.
 - A connection takes only positive dimensions; the `Angle` of a cone connection is below 180 degrees.
 - The key list is a snapshot: read it again after `SetComponentOption` or `RecognizeGeometry`.
 - There is no descriptor API (captions, units, limits, defaults): discover keys with `GetParameters` and read the value back after `SetParameter`.
@@ -192,7 +236,7 @@ var keys = kit.GetParameters(turningId);   // read again: the insert changed
 
 ---
 
-## 6. Plug and sockets
+## 7. Plug and sockets
 
 A component has one plug (the connection it is mounted by) and sockets declared by its type (where other components mount). Both refer to connections of the same kit.
 
@@ -215,9 +259,39 @@ kit.SetPlug(sleeve, shank);
 kit.SetSocket(sleeve, kit.GetSockets(sleeve)[0], shank);
 ```
 
+### Placement of the plug and sockets
+
+Where the plug and each socket sit on the component, as the Location and the origin of the connection in the kit window.
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `GetPlugMatrix(componentId)` | `TST3DMatrix` | Location of the plug: a rigid matrix in the coordinates of the component, translation in mm, as `GetModelMatrix`. It is the Location of the plug in the kit window, given relative to the component instead of to the base of the plug |
+| `SetPlugMatrix(componentId, matrix)` | `void` | Move the plug, as the Location of the plug in the kit window. The matrix is right-handed and rigid, in the coordinates of the component, translation in mm. The kit keeps it relative to the base of the plug, so the plug follows the parameters that move the base. Fails where the component type places the plug itself: the kit window does not move it either |
+| `GetSocketMatrix(componentId, socketId)` / `SetSocketMatrix(componentId, socketId, matrix)` | `TST3DMatrix` / `void` | The same for a socket of the component |
+| `GetPlugOrigin(componentId)` | `TST3DPoint` | Origin of the plug: how the connection lies against the plug along each axis of the plug (see below) |
+| `SetPlugOrigin(componentId, origin)` | `void` | Set the origin of the plug, as the origin of the connection in the kit window. Every coordinate is 0, 0.5 or 1. Where the component type fixes the origin, only the origin of the type is accepted: it repairs a kit saved with another one |
+| `GetSocketOrigin(componentId, socketId)` / `SetSocketOrigin(componentId, socketId, origin)` | `TST3DPoint` / `void` | The same for a socket of the component |
+
+Each coordinate of an origin tells how the connection lies against the plug (or socket) along that axis of it:
+
+- `0` — the connection lies on the + side of the plug: the plug is at the − end of the connection.
+- `0.5` — the plug is in the middle of the connection.
+- `1` — the connection lies on the − side of the plug: the plug is at the + end of the connection.
+
+A milling tool with a round shank has the origin (0.5, 0.5, 1): the plug on the axis, at the machine end of the shank.
+
+```csharp
+var socket = kit.GetSockets(componentId)[0];
+var matrix = kit.GetSocketMatrix(componentId, socket);
+matrix.vT.Z += 5;                                    // 5 mm further along Z of the component
+kit.SetSocketMatrix(componentId, socket, matrix);    // throws where the component type places the socket itself
+
+TST3DPoint origin = kit.GetPlugOrigin(componentId);  // (0.5, 0.5, 1) for a milling tool with a round shank
+```
+
 ---
 
-## 7. Models and recognition
+## 8. Models and recognition
 
 Supported model files: `.step`, `.stp`, `.iges`, `.igs`. The kit keeps its own copy of the model: the source file is not needed after the import.
 
@@ -284,7 +358,7 @@ kit.SetModelMatrix(mill, matrix);
 
 ---
 
-## 8. Enum reference
+## 9. Enum reference
 
 The numeric values are fixed; new values are only appended.
 
@@ -324,7 +398,7 @@ The probe tools are `mkctProbe` (28) and `mkctProbingTurn` (56); the measuring c
 
 ### TMachineKitRecognitionStatus
 
-See [§7](#7-models-and-recognition).
+See [§8](#8-models-and-recognition).
 
 ### TMachineKitModelPartRole
 
@@ -336,7 +410,7 @@ See [§7](#7-models-and-recognition).
 
 ---
 
-## 9. Full example
+## 10. Full example
 
 A utility extension creates a kit with a connection, a sleeve, a conical mill and a custom mill from a STEP model, saves it and reads it back. Shortened from [`MachineKitExample.cs`](../../MachineKit/ExtensionMachineKitNet/project/main/MachineKitExample.cs).
 
@@ -401,25 +475,27 @@ The extension calls it inside `IExtensionUtility.Run`, writes the message of an 
 
 ---
 
-## 10. Errors
+## 11. Errors
 
 - Raw COM calls return `TResultStatus`; never let an exception cross back into ENCY ([error-handling.md](../general/error-handling.md)).
-- Every helper — including `GetMachineKitManager`, `CreateKit`, `OpenKit` and the list readers — throws `InvalidOperationException` with the ENCY message when ENCY returns `rsError`. A wrapper whose call failed is released before the throw.
+- Every helper — including `GetMachineKitManager`, `CreateKit`, `OpenKit` and the list readers — throws `InvalidOperationException` with the ENCY message when ENCY returns `rsError`. A wrapper whose call failed is released before the throw. `GetKit` belongs to `ToolAssembliesHelper` and throws `Exception` with the ENCY message instead.
 - `Try*` variants exist only for `CreateComponent`, `CreateComponentFromModel`, `CreateComponentWithModel` and `SetComponentModel`. They return `false` and the status instead of throwing.
 - A `Try*` result says whether the call succeeded, not how well the model was recognized: check `recognition` separately.
 
 ---
 
-## 11. Pitfalls
+## 12. Pitfalls
 
-- **Nothing is saved implicitly.** `Close`, `Dispose` and an exception before `Save` all drop the changes made in memory.
+- **A kit of its own saves nothing implicitly.** `Close`, `Dispose` and an exception before `Save` all drop the changes made in memory of a kit from `CreateKit` / `OpenKit`.
+- **The kit of a library cannot drop its changes.** They are in the library as soon as they are made; `Close`, and releasing the wrapper without `Close`, save them to the file; `Reload` is not available.
 - **`CreateKit` on an existing file fails.** Delete the old file first or open it with `OpenKit(path, readOnly: false)`.
-- **`OpenKit` is read-only by default.** Editing calls on a read-only session fail. A file with the read-only attribute always opens read-only.
+- **`OpenKit` is read-only by default.** Editing calls on a read-only session fail. A file with the read-only attribute always opens read-only, and so does the file of a registered library: edit that library through `GetKit`.
 - **Two sessions on one file.** The second `Save` fails because the file changed under it; ENCY does not merge the edits.
 - **Snapshots.** `GetComponents`, `GetParameters`, `GetSockets`, `GetModelParts` return copies; read them again after the kit changed.
 - **Order of `SetParameter`.** A component checks every value against its current values at once; set the values others depend on first.
 - **Large kits are slow.** Opening and saving a kit of hundreds of MB takes tens of seconds.
-- **No library registration.** To use the file in ENCY, open it in the tool library; the API does not add it to the catalog or to the project.
+- **No library registration.** `CreateKit` and `Save` do not add the file to the library catalog or to the project; to use the file in ENCY, open it in the tool library. A library created with `ICamApiComponentsFramework.CreateLibrary` ([tools-machine.md](tools-machine.md#tool-assemblies)) is registered at once and is edited through `GetKit`.
+- **No kit for the machine kit.** `GetKit` is not available for the kit of the machine (`MachineKit()` of `ICamApiMachineTools`).
 
 ---
 

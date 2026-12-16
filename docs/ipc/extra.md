@@ -159,7 +159,7 @@ private static void Check(TExecuteContext ctx, string step)
 
 Defined in: `CAMIPC.Extension.PLM.idl`
 
-`IIpcPLMManager` is the IPC mirror of CAMAPI's `IPLMManager`: it lets an external process find the PLM integration connections registered in a running ENCY instance. PLM connections link ENCY projects to external Product Lifecycle Management systems through PLM extensions.
+`IIpcPLMManager` is the IPC mirror of CAMAPI's `IPLMManager`: it lets an external process find the PLM integration connections registered in a running ENCY instance. PLM connections link ENCY projects to external Product Lifecycle Management systems through PLM extensions. The CAMAPI side and the PLM members of the other interfaces are described in [../api/plm.md](../api/plm.md#7-ency-side-iplmmanager-and-iplmapplication).
 
 ### Obtaining IIpcPLMManager
 
@@ -182,6 +182,7 @@ using var plmManagerCom = applicationCom.PLMManager();
 | `GetInstanceId() → string` | IPC instance identifier of this PLM manager |
 | `FindFirstConnectionByExtensionType(extensionTypeId, ctx) → string` | The first connection of the given PLM extension type, as a connection id |
 | `GetConnectionsByExtensionType(extensionTypeId, ctx) → string` | The connections of the given PLM extension type. CAMAPI returns an `IPLMConnectionsList`; over IPC the list comes back as one string, whose format the IDL does not describe |
+| `FindConnectionsByParameter(extensionTypeId, parameterId, value, ctx) → string` | The connections of the given PLM extension type whose connection parameter `parameterId` equals `value`, compared ignoring case; only connection parameters are searched, login parameters never are. Lets an external caller pick the connection by what it knows (for example the name of the PLM database) instead of the connection name configured on this machine. CAMAPI returns an `IPLMConnectionsList` ([`IPLMManager`](../api/plm.md#iplmmanager)); over IPC the names of the connections come back in one string, separated by `;` |
 
 ```csharp
 // plmExtensionTypeId: the id of the PLM extension
@@ -193,6 +194,19 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 
 if (string.IsNullOrEmpty(connectionId))
     throw new Exception("No connection of this PLM extension in this ENCY instance.");
+```
+
+Finding the connections by a parameter of the connection — there is no helper, so the call is raw:
+
+```csharp
+// parameterId: a connection parameter of the PLM extension; value: the value the connection must have
+string names = plmManagerCom.Invoke(m =>
+{
+    var executeContext = new TExecuteContext();
+    return (m.FindConnectionsByParameter(plmExtensionTypeId, parameterId, value, ref executeContext),
+        executeContext.ResultStatus);
+});   // throws on rsError
+string[] connectionNames = names.Split(';', StringSplitOptions.RemoveEmptyEntries);
 ```
 
 The `ExtensionTypeId` parameter is the unique identifier string registered by the PLM extension plugin in ENCY's extension registry. It is defined by the PLM extension author and documented in that extension's specification.

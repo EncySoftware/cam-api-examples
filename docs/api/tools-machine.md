@@ -5,7 +5,7 @@ This document covers the interfaces for working with machining tools, tool assem
 **Primary syntax:** .NET helper extension methods (`ComWrapper<T>` pattern, namespace `CAMAPI.DotnetHelper`).
 **Direct access:** Raw IDL/COM members are called through `Invoke(x => x.Member)` only where no helper covers them; they are marked as such.
 
-The file API of machine kits (`*.mKit` sessions) has its own page: [machine-kit.md](machine-kit.md).
+Editing machine kits — `*.mKit` files and the kit of a registered component library (`GetKit`) — has its own page: [machine-kit.md](machine-kit.md).
 
 ---
 
@@ -238,7 +238,7 @@ Component libraries (kits) and the tool assemblies installed in the machine maga
 
 ### Threading and status
 
-- Every method of `ICamApiMachineTools` runs **on the main thread of CAM**, and `ICamApiToolMagazine`, `ICamApiMachineToolNode` and `ICamApiToolComponent` read their values anew on each call, on that thread; a call from another thread, or for a component, magazine or node that is gone, ends with `rsError`. The same goes for the methods of `ICamApiComponentLibraryManager`, `ICamApiComponentLibrary.GetComponentsCount` / `GetComponent` and `ICamApiComponentLibraryInfo.GetEnabled`, marked "main thread of CAM only" in the IDL.
+- Every method of `ICamApiMachineTools` runs **on the main thread of CAM**, and `ICamApiToolMagazine`, `ICamApiMachineToolNode` and `ICamApiToolComponent` read their values anew on each call, on that thread; a call from another thread, or for a component, magazine or node that is gone, ends with `rsError`. The same goes for the methods of `ICamApiComponentLibraryManager`, `ICamApiComponentLibrary.GetComponentsCount` / `GetComponent` / `GetKit` and `ICamApiComponentLibraryInfo.GetEnabled`, marked "main thread of CAM only" in the IDL.
 - The helpers throw `Exception` with the status description on `rsError`.
 - `InstallTool`, `ChangePosition`, `DeleteTool` and `ImportGTC` of `ICamApiMachineTools` end with `rsSuccess` **and a Description** when the change is made but the views of CAM were not refreshed. The helpers ignore a non-error status; call the raw method through `Invoke` to read that description.
 
@@ -271,6 +271,7 @@ A loaded component library (kit).
 | raw `IsReadOnly` | `bool` | The library cannot be changed. The machine kit can be changed: `ImportGTC` writes the machine file, and every project of the machine sees the change |
 | `Components()` | `IEnumerable<ComWrapper<ICamApiToolComponent>>` | Components of the library (`GetComponentsCount` + `GetComponent`) |
 | `ImportGTC(string fileName)` | `IReadOnlyList<ComWrapper<ICamApiToolComponent>>` | Imports a GTC package (`*.zip`) into the library and saves the library file. Returns the components of the package that the library now holds |
+| `GetKit()` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections with the `ICamApiMachineKit` API ([machine-kit.md](machine-kit.md)): the session the library window and the tool search use, so they see every change at once. Read-only when the library is. Not available for the machine kit (`MachineKit()` of `ICamApiMachineTools`). Its `Close`, and releasing it without `Close`, save the library |
 
 ### ICamApiToolComponent
 
@@ -754,6 +755,8 @@ Machine evaluator: stores the state of the machine and solves kinematic problems
 | `ICamApiMcdChannel.MachineEvaluator` | `channelCom.MachineEvaluator()` | Live evaluator at the simulation cursor of a channel ([nc-simulation.md](nc-simulation.md)). Reflects the state of the last simulated frame — read it on a paused or stepped cursor, not while the simulation is running. Its mutating methods (`SetNextPos`, `CalcNextPos*`, `TCPMEnabled`) act on the live simulation machine state |
 | `ICamApiApplicationMainForm.GlobalMachineEvaluator` | `mainFormCom.GlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Null wrapper when the project has no machine to show. `GetCurrentWorkpieceCSWorldMatrix()` of it places the scene (the geometry model) in the machine |
 | `ICamApiMachineCLDReceiver.MachineEvaluator` | `receiverCom.MachineEvaluator()` | The evaluator of a solver that produces machine CLData; valid for the duration of the solver call only, must not be stored |
+
+An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamapiredundantaxesoptimizer) of an operation puts into a machine pose (`SetMachineStateAtLength`, `SetMachineStateAtMapPoint`).
 
 ### Solving positions
 

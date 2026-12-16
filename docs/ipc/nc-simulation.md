@@ -586,6 +586,8 @@ Clear(ctx)
 | `AddThreadingItem(ctx)` | `ICamIpcCommonThreadingModelItem` | `TLatheThreadCycleType` | `Common`, `Leads` |
 | `AddShapeThreadingItem(ctx)` | `ICamIpcCommonShapeThreadingModelItem` | `TLatheShapeThreadCycleType` | `Common`, `Leads` |
 
+The tabs are read-only properties of the item: `Common` (`ICamIpcLatheCycleCommon`), `Leads` (`ICamIpcLatheCycleLeads`), `OverrideFeeds` (`ICamIpcLatheCycleOverrideFeeds`).
+
 Differences from CAMAPI:
 
 - `SetActiveCycle(CycleType, ctx)` takes a context. `ActiveCycle` returns the marker interface `ICamIpcLatheCycle` (only `GetInstanceId()`); cast it to the cycle interface of the active type: `ICamIpcLatheCycleProfile`, `ICamIpcLatheCycleOffsetRoughing`, `ICamIpcLatheCycleOffsetLegacy`, `ICamIpcLatheCycleRoughingAdvanced`, `ICamIpcLatheCycleRoughing`, `ICamIpcLatheCycleZigzag`, `ICamIpcLatheCycleZigzagToolpath`, `ICamIpcLatheCycleChipBreakingDwell`, `ICamIpcLatheCycleGroove`, `ICamIpcLatheCycleGrooveBackOff`, `ICamIpcLatheCycleThread`, `ICamIpcLatheCycleShapeThread`.

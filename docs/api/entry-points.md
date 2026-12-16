@@ -23,6 +23,7 @@ The role interfaces an extension implements (its *entry points*) and the context
 [Entry points](#entry-points) ·
 [IExtensionMacroBuilder](#iextensionmacrobuilder--adding-a-macro-language) ·
 [IExtensionLogger](#iextensionlogger) ·
+[License check inside an assembly](#license-check-inside-an-assembly) ·
 [Enumerations](#enumerations) ·
 [Tech solvers](#tech-solvers-camapitechsolvers)
 
@@ -110,6 +111,32 @@ library goes into its own folder in the extensions folder of the user. With it �
   never copied;
 - a library registered from another folder moves into the declared one: its old registration is
   removed and its old folder deleted as on removal.
+
+#### Data folder of an extension
+
+The folder `data` next to the settings file of a library holds the files the extension writes
+itself: logs, cache, settings. The license of the library does not check it, so its files never
+keep the extension from loading, and a module of a licensed extension never loads from it.
+`RegisterLibraryFromFolder` never installs the `data` entry of the source folder, a folder or a
+file; an update keeps the data folder of the installed library; removing a library from its own
+folder in the extensions folder deletes the data folder with it, and in the folder declared in
+`install_folder` the data folder stays. The store refuses a package that carries files in `data`
+or a file in its place.
+
+`ExtensionDataFolder` (DotnetHelper) gives the path: `ExtensionDataFolder.Of(assembly)` or
+`ExtensionDataFolder.Of(type)` (the assembly of the type) returns the folder
+`ExtensionDataFolder.Name` (`"data"`) next to the assembly and creates it when it is absent. The
+assembly must lie next to the settings file of the extension, as its module and the dependencies
+of the module do. `Of` throws `InvalidOperationException` when the assembly is not loaded from a
+file, and `IOException` when a file takes the place of the folder.
+
+```csharp
+using CAMAPI.DotnetHelper;
+
+// MyExtension: a class of the extension's own assembly
+var dataFolder = ExtensionDataFolder.Of(typeof(MyExtension));
+File.AppendAllText(Path.Combine(dataFolder, "my-extension.log"), "started" + Environment.NewLine);
+```
 
 #### `UnRegisterLibrary`
 
@@ -388,8 +415,8 @@ same name for each (`Name()`, `ModulePath()`, `LicenseStatus()`, …):
 | Member | Description |
 |---|---|
 | `Name`, `Description` | Name and description of the library |
-| `ModulePath` | Path to the module (DLL) of the library |
-| `LoaderType` | `TExtensionLoaderType` — managed DLL, native DLL or core |
+| `ModulePath` | Path to the module of the library: a DLL, or the executable of an [executable library](#iextensionutility--iextensionutilityrunner) |
+| `LoaderType` | `TExtensionLoaderType` — managed DLL, native DLL, core or executable |
 | `LoadEvents` | `IListString*` — events when the extension should be loaded |
 | `UnloadMode` | `TExtensionUnloadMode` — when ENCY unloads the library |
 | `Version`, `Id`, `Author`, `IconPath`, `Tags` | Descriptive fields from the library's settings file |
@@ -755,7 +782,7 @@ empty markers.
 
 | Description | Fields | Helper |
 |---|---|---|
-| `IExtensionTypeInfoUtility` | `Caption` (text on the button), `HintText`, `IconPath` (icon of the drop-down menu, relative to the DLL), `LoaderExtensionIdent` (id of another extension that executes this one, when it is not the standard loader), `AutoRun` (the utility runs when ENCY starts, unless the library or the utility is disabled) — all read/write | `ExtensionTypeInfoUtilityHelper`: `GetCaption`/`SetCaption`, `GetHintText`/`SetHintText`, `GetIconPath`/`SetIconPath`, `GetLoaderExtensionIdent`/`SetLoaderExtensionIdent`, `GetAutoRun`/`SetAutoRun` |
+| `IExtensionTypeInfoUtility` | `Caption` (text on the button), `HintText`, `IconPath` (icon of the drop-down menu, relative to the DLL), `LoaderExtensionIdent` (id of another extension that executes this one, when it is not the standard loader), `AutoRun` (the utility runs when ENCY starts, unless the library or the utility is disabled), `Arguments` (`arguments` in the settings file: the command line the utility of an [executable library](#iextensionutility--iextensionutilityrunner) starts the executable with; `${camLauncherPath}` is replaced by the launcher of the ENCY that starts it, `${camPid}` by the process id of that ENCY, `${extensionJsonFolder}` by the folder of the settings file of the library) — all read/write | `ExtensionTypeInfoUtilityHelper`: `GetCaption`/`SetCaption`, `GetHintText`/`SetHintText`, `GetIconPath`/`SetIconPath`, `GetLoaderExtensionIdent`/`SetLoaderExtensionIdent`, `GetAutoRun`/`SetAutoRun`, `GetArguments`/`SetArguments` |
 | `IExtensionTypeInfoUtilityRunner` | `FilterTypes` (filter string for the file selection window), `VisibleInEditor` (the runner can be chosen in the utility editor) — read/write | `ExtensionTypeInfoUtilityRunnerHelper`: `GetFilterTypes`/`SetFilterTypes`, `GetVisibleInEditor`/`SetVisibleInEditor` |
 | `IExtensionTypeInfoGeomCLDataConverter` | `FilterType` (`"all"` or `"exact"`), `OperationTypes` (`IListString*`) — read-only, set with `SetFilterType(Value)`, `SetOperationTypes(Value)` | `ExtensionTypeInfoGeomCLDataConverterHelper`: `GetFilterType`/`SetFilterType`, `GetOperationTypes`/`SetOperationTypes(IEnumerable<string>)` |
 | `IExtensionTypeInfoModelFormerItems` | `FilterType` (`"all"` — every operation, `"exact"` — only `OperationTypes`), `OperationTypes` (XML class names of the operations, as in the converter), `ModelFormerTypes` (tabs of the model panel: `"job_assignment"`, `"part"`, `"restrictions"`, `"workpiece"`; no buttons while the list is empty; turning operations take the buttons only on their workpiece tab) — read-only, set with `SetFilterType`, `SetOperationTypes`, `SetModelFormerTypes` | `ExtensionTypeInfoModelFormerItemsHelper`: `Get…`/`Set…` for the three; the list setters take `IEnumerable<string>` |
@@ -788,6 +815,11 @@ returns the running `ICamApiApplication` through
 | `IExtensionUtilityRunner` | `Execute(Context, out ResultStatus)` | Gives control to a target to execute a special job without the need of a result |
 | `IExtensionUtilityRunnerContext` | `UtilButtonContext` (`IUtilButtonContext*`) | Properties of the selected utility (`Uid`, `Name`, `ModulePath`, `Description`, `LoadInfo`, `Hint`, …) |
 | | `UtilityContext` (`IExtensionUtilityContext*`) | Context of the utility — the main application |
+
+**Executable library.** A library whose module is an executable (`IExtensionLibraryInfo.LoaderType`
+is `eltExecutable`) implements none of these interfaces: its utility starts the executable as a
+process of its own with the command line of `IExtensionTypeInfoUtility.Arguments`, and nothing is
+loaded into ENCY.
 
 ### Popup menus built through a builder — operation and geometry node
 
@@ -1132,7 +1164,9 @@ source language. List them with `GetExtensionTypeInfos("library_builder")`, get 
 `Extension.LibraryBuilder.CSharp` — a C# project with one `*.csproj` and `*.cs` files, compiled
 without the .NET SDK installed; of the `*.csproj` only assembly references and compiler options are
 used, the CAMAPI SDK package is replaced with the API assemblies of this ENCY, and any other
-`PackageReference` or `ProjectReference` is reported as `ELB0006`.
+`PackageReference` or `ProjectReference` is reported as `ELB0006`. A project that references the SDK
+package gets the [license check](#license-check-inside-an-assembly) and its mark, as with the SDK
+package itself.
 
 | Interface | Members |
 |---|---|
@@ -1252,6 +1286,40 @@ loggerCom.Error("CLD receiver is null");
 
 ---
 
+## License check inside an assembly
+
+Starting with SDK 3.0.25 (dev builds: from 3.0.25-dev.1), `EncySoftware.CAMAPI.SDK.Net` compiles the
+file `CamApiLicenseCheck.cs` into every C# project on .NET 5 or later that references the package: a
+module initializer and the mark `[assembly: AssemblyMetadata("CamApiLicenseCheck", "1")]`. ENCY checks
+such an assembly starting with the nightly build 3.6.1-dev.18.
+
+When the assembly is loaded into the ENCY process — by the extension manager or by any other code,
+for example `Assembly.LoadFrom` in another extension — the initializer asks the extension manager to
+check the file of this assembly before any other code of the assembly runs. The rules are those of
+loading an extension: the `*.license` sidecar, the SDK stamp, the right to run a paid extension (see
+[TExtensionLicenseStatus](#textensionlicensestatus)).
+
+| Where the assembly is loaded | What happens |
+|---|---|
+| ENCY, the check passes | The assembly works |
+| ENCY, the check refuses | The initializer throws `InvalidOperationException("<full assembly name>: <reason>")`, and the assembly does not work in this process any more. ENCY logs `Module <path> is not allowed to run: <reason>` |
+| Outside ENCY — unit tests, your own tools — or not on Windows | The check does nothing |
+| ENCY without the extension manager, before the manager is created, or without its entry point for the check | The check does nothing |
+
+- **Projects that get it.** C# 9 or later (`LangVersion`) and .NET 5 or later. A netstandard,
+  .NET Framework or VB project gets neither the check nor the mark.
+- **Dependencies as files.** An assembly loaded from bytes has no file, so in ENCY its check
+  refuses it: Costura.Fody, assemblies embedded as resources, `Assembly.Load(byte[])`. Put the
+  dependencies as files next to the library.
+- **`<CamApiLicenseStamp>false</CamApiLicenseStamp>`** turns off the license stamp only; the check
+  and the mark stay.
+- **Paid extensions.** The extension store accepts a paid extension only when it is built with an
+  SDK that has the check — the mark `CamApiLicenseCheck` is `1`.
+- **Built inside ENCY.** [`IExtensionLibraryBuilder`](#iextensionlibrarybuilder--building-an-extension-library)
+  compiles the same check and mark into a project that references the SDK package.
+
+---
+
 ## Enumerations
 
 ### TExtensionLoaderType
@@ -1261,6 +1329,7 @@ loggerCom.Error("CLD receiver is null");
 | `eltManagedDll` (0) | Managed DLL, loaded and unloaded by the API |
 | `eltNativeDll` (1) | Native DLL, loaded and unloaded by the API |
 | `eltCore` (2) | Core extension, included in the core of the main application |
+| `eltExecutable` (3) | Executable: its utility starts the executable as a process of its own, nothing is loaded into ENCY (see [executable library](#iextensionutility--iextensionutilityrunner)) |
 
 ### TExtensionUnloadMode
 
@@ -1278,7 +1347,7 @@ Result of checking the `*.license` sidecar of a library (`IExtensionLibraryInfo.
 
 | Value | Meaning |
 |---|---|
-| `lsUnsigned` (0) | No sidecar next to the `*.settings.json`: the library was not published through the store. A native library is loaded as before. A .NET one is loaded when its license stamp matches the license ENCY runs on, it is signed by the vendor of ENCY, or it carries no SDK stamp and is built with an SDK that predates it |
+| `lsUnsigned` (0) | No sidecar next to the `*.settings.json`: the library was not published through the store. A native library is loaded unless `lsNoSidecar` refuses it. A .NET one is loaded when its license stamp matches the license ENCY runs on, it is signed by the vendor of ENCY, or it carries no SDK stamp and is built with an SDK that predates it |
 | `lsValid` (1) | The sidecar is signed by a trusted key and matches the files on disk |
 | `lsMalformed` (2) | The sidecar cannot be read: broken JSON, unsupported `formatVersion` or algorithm |
 | `lsUnknownKey` (3) | The sidecar is signed by a key that is not trusted |
@@ -1287,6 +1356,13 @@ Result of checking the `*.license` sidecar of a library (`IExtensionLibraryInfo.
 | `lsNoEntitlement` (6) | The extension is paid, but there is no license container for it |
 | `lsNoStamp` (7) | No sidecar and the .NET module carries no license stamp — built with the new SDK without an ENCY license, or not referencing `CAMAPI.Extensions` at all — and is not signed by the vendor of ENCY, so it is not loaded (a module built with an SDK older than the SDK stamp is loaded instead). Also the module of a paid extension that carries no SDK stamp, even next to its sidecar |
 | `lsStampMismatch` (8) | No sidecar and the license stamp of the .NET module names another company or license than the one ENCY runs on, and the module is not signed by the vendor of ENCY, so it is not loaded |
+| `lsNoSidecar` (9) | The `*.settings.json` of a native library lies in a store folder (the extensions folder or [`install_folder`](#registerlibraryfromfolder)) and the store of this ENCY issues sidecars, but there is no sidecar next to it: the library is neither installed nor loaded, and the error reads `Extension <module file name> has no license file: reinstall it from the Extension Store` |
+
+`lsNoSidecar` comes with the nightly build ENCY 3.6.1-dev.18.
+
+A .NET assembly built with SDK 3.0.25 (dev builds: from 3.0.25-dev.1) runs the same check itself
+whenever it is loaded into ENCY, by the extension manager or by any other code — see
+[License check inside an assembly](#license-check-inside-an-assembly).
 
 ### TExtensionEntitlementStatus
 

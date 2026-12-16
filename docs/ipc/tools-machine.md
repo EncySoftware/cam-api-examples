@@ -181,10 +181,12 @@ The IPC evaluator carries the full kinematic API of `ICamApiMachineEvaluator` �
 
 | Source | Helper | Notes |
 |---|---|---|
-| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper does not check the status of the call: to read it, call `ICamIpcTechOperation.InitMachineEvaluator(evaluator, ref ctx)` raw |
+| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper throws on `rsError` |
 | `ICamIpcMcdChannel.GetMachineEvaluator(ctx)` | `channelCom.MachineEvaluator()` | Live evaluator at the simulation cursor of a channel ([nc-simulation.md](nc-simulation.md#icamipcmcdchannel--simulation-channels)). Reflects the last simulated frame — read it on a paused or stepped cursor. Its mutating methods act on the live simulation machine state |
 | `ICamIpcApplicationMainForm.GetGlobalMachineEvaluator(ctx)` | `mainFormCom.GetGlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Fails when the project has no machine to show |
 | `ICamIpcMachineCLDReceiver.GetMachineEvaluator()` | `receiverCom.MachineEvaluator()` | The live evaluator of an operation that makes machine CLData; valid for the duration of the solver call only ([nc-simulation.md](nc-simulation.md#icamipcmachinecldreceiver--machine-side-receiver)) |
+
+An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamipcredundantaxesoptimizer) of an operation puts into a machine pose.
 
 ### Helper methods
 
@@ -394,6 +396,7 @@ Component libraries (kits) and the tool assemblies installed in the machine maga
 - Every interface has `GetInstanceId()`.
 - `InstallTool` takes `ICamIpcToolComponent*` and `IListString*` preferences; the helpers take `ComWrapper<ICamIpcToolComponent>` and `IEnumerable<string>?` and build the lists themselves.
 - `ICamIpcToolComponent.GetParameters` gives the same keys as `ICamIpcMachineKit.GetParameters` ([machine-kit.md](machine-kit.md)).
+- `ICamIpcComponentLibrary.GetKit(ctx)` → `ICamIpcMachineKit*` (helper `libraryCom.GetKit()`) is the kit of the library for editing its components and connections: the session the library window and the tool search use, so they see every change at once. Read-only when the library is; not available for the machine kit (`MachineKit()` of `ICamIpcMachineTools`). Editing it: [machine-kit.md](machine-kit.md#4-the-kit-of-a-registered-library).
 
 **Entry points:**
 
@@ -411,7 +414,7 @@ Component libraries (kits) and the tool assemblies installed in the machine maga
 | `ICamIpcComponentsFramework` | `LibraryManager()`, `CreateLibrary(string path)` |
 | `ICamIpcComponentLibraryManager` | `Libraries()`, `IndexOfPath(string path)` |
 | `ICamIpcComponentLibraryInfo` | `IsComponentLibraryEnabled()`, `SetComponentLibraryEnabled(bool enabled)`, `Open()` |
-| `ICamIpcComponentLibrary` | `Components()`, `ImportGTC(string fileName)` |
+| `ICamIpcComponentLibrary` | `Components()`, `ImportGTC(string fileName)`, `GetKit()` |
 | `ICamIpcToolComponent` | `ComponentCaption()`, `ComponentKind()`, `ComponentToolType()`, `ComponentDiameter()`, `ComponentWorkingLength()`, `ComponentPlugCode()`, `ComponentParameters()`, `ComponentParameter(string key)`, `ComponentOverhang()` |
 | `ICamIpcMachineTools` | `MachineKit()`, `Magazines()`, `InstallTool(toolCom, string magazineName = "", int position = -1, IEnumerable<string>? preferredAdapters = null, IEnumerable<string>? preferredLibraries = null, bool allowUnknownAdapter = false)`, `ChangePosition(int toolNodeID, int position)`, `DeleteTool(int toolNodeID)`, `ToolOperations(int toolNodeID)`, `FindTools(string toolType = "", double diameterMin = 0, double diameterMax = 0, string nameContains = "")`, `ImportGTC(string packagePath, string libraryPath = "", string magazineName = "")` |
 | `ICamIpcToolMagazine` | `ToolMagazineName()`, `ToolMagazineCaption()`, `IsUnlimited()`, `FirstFreePosition()`, `Tools()` |

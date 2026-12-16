@@ -18,7 +18,9 @@ Most calls that cross the IPC channel take a `ref TExecuteContext` argument; che
 
 The extension methods of `CAMIPC.DotnetHelper` (`IpcHelperHelper`, `ApplicationListHelper`, `ApplicationHelper`, ...) create the context, make the call inside `ComWrapper.Invoke` and throw on `rsError`. The snippets below use them where they exist and show the raw call where a context has to be set up by hand.
 
-`CAMIPC.IpcInteraction` (IPC servers, message senders, JSON parsers, request executors, the event-listener manager, the instance-state wait, network pairing of devices) and `IIpcHelperInternal` are internal plumbing of the helper DLL and of ENCY itself; client code does not call them. The interface of `CAMIPC.IpcInteraction` a client does meet is `IIpcLogger`, the type of `IIpcHelper.Logger` ([below](#primes)).
+`CAMIPC.IpcInteraction` (IPC servers, message senders, JSON parsers, request executors, the event-listener manager, the instance-state wait, the path of the log file of the instance, network pairing of devices) and `IIpcHelperInternal` are internal plumbing of the helper DLL and of ENCY itself; client code does not call them. The interface of `CAMIPC.IpcInteraction` a client does meet is `IIpcLogger`, the type of `IIpcHelper.Logger` ([below](#primes)).
+
+The log file is an example of that plumbing at work: the process that runs an IPC instance publishes the path of its log file in the IPC settings of the instance (`IIpcInteraction.SetApplicationLogFilePath`, again whenever the file changes), and the clients of the instance read it there (`IIpcInteraction.GetApplicationLogFilePath`). A client gets it as `ICamIpcApplication.GetLogFilePath` (helper `appCom.GetLogFilePath()`, see [application.md](application.md#remote-application-methods-require-texecutecontext)).
 
 `CAMIPC.Singletons` declares `ICamIpcPaths` — the folders of the instance and `GetInstanceId`, reached as `ICamIpcApplication.Paths` (helper `appCom.Paths()`); see [application.md](application.md#icamipcpaths).
 
@@ -279,7 +281,7 @@ finally
 
 Ready-made helpers: `technologistCom.CalculateAllOperationsToolpathAsync(calcLinksBetweenOperations)` and `technologistCom.CalculateAllOperationsToolpathSync(appCom, calcLinksBetweenOperations, timeoutMs = 600000, pollMs = 200)` (`TechnologistHelper`), `nestingCom.RunAsync(appCom, autoAddSheets, startTimeoutMs)` (`NestingHelper`, on an `ICamIpcNesting`). `CalculateAllOperationsToolpathSync` throws `TimeoutException` when ENCY is still busy after `timeoutMs`, and an exception when the calculation raised; an operation that simply did not compute is marked as failed in the project while the calculation ends normally, so read the result off the operations. Not every call can be sent asynchronously: `ICamIpcUserAccount.GetAccessToken` answers `rsError` at once with `Timeout = -1`.
 
-**`IAsyncResult`.** `CAMIPC.AsyncResult` declares `IAsyncResult` (`WaitFor(timeout) → boolean`, `GetResult(timeout) → IUnknown*`, `GetResultStatus(timeout) → TResultStatus`) and `IAsyncAnswersListener` (`Port`, `GetResult(messageId, timeout, out ret) → boolean`), but no method of the public IPC interfaces returns them in this release. Asynchronous results come through `WaitForAsyncWork` as shown above.
+**`IAsyncResult`.** `CAMIPC.AsyncResult` declares `IAsyncResult` (`WaitFor(timeout) → boolean`, `GetResult(timeout) → IUnknown*`, `GetResultStatus(timeout) → TResultStatus`) and `IAsyncAnswersListener` (`Port`, `GetResult(messageId, timeout, out ret) → boolean`), but no method of the public IPC interfaces returns them. Asynchronous results come through `WaitForAsyncWork` as shown above.
 
 Use async calls for operations that block the ENCY main thread for extended periods (toolpath calculation, simulation, G-code generation). For quick property reads and object traversal, synchronous calls are preferred.
 
