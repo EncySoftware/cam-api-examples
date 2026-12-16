@@ -95,7 +95,7 @@ These methods trigger the same actions as the corresponding toolbar buttons, inc
 | `ExportSimulationResults(fileName)` | Exports simulation results |
 | `ShowExportGlbDialog(out TResultStatus)` | Shows the GLB export panel in the 3D view, as the "Export GLB..." item of the Save button does: the user picks the file and what to include, starts the export and follows its progress. Returns at once, without waiting for the export. `rsError` when GLB export is not available (for example the license does not allow export) or the 3D view is not ready. Helper: `mainFormCom.ShowExportGlbDialog()` |
 | `RefreshGeomModelView(out TResultStatus)` | Refreshes how the geometry model is shown, as ENCY does after its own import: scene bounds, geometry tree, zoom to fit the whole scene. Call it after importing geometry through the API, otherwise the new geometry may stay off screen until the user touches the view. Helper: `mainFormCom.RefreshGeomModelView()` |
-| `ShowToolWindow(toolID, out TResultStatus)` | Shows the window with the machining tools of the project and selects the tool in it — use it after importing a tool, so the user sees that it appeared. Empty `toolID` just opens the window. `rsError` when there is no tool with that id; the window is opened anyway. Helper: `mainFormCom.ShowToolWindow(toolID = "")` |
+| `ShowToolWindow(toolID, out TResultStatus)` | Shows the window with the machining tools of the project and selects the tool in it — use it after importing a tool, so the user sees that it appeared. Empty `toolID` just opens the window. The main window is brought to the front. `rsError` when there is no tool with that id; the window is opened anyway. Helper: `mainFormCom.ShowToolWindow(toolID = "")` |
 
 ### Methods — application actions
 
@@ -355,13 +355,12 @@ helper class `VisibilityManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode; `false` for a mode or object outside its enumeration |
-| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab. A mode or object outside its enumeration changes nothing |
+| `GetObjectVisibility(mode, objectType)` | Whether `objectType` is visible in the given work mode |
+| `SetObjectVisibility(mode, objectType, isVisible)` | Show/hide `objectType` in a work mode. If `mode` is the active tab the scene repaints immediately; otherwise it applies on the next switch to that tab |
 | `GetMachineCSHidden()` / `SetMachineCSHidden(value)` | The active coordinate systems the machine shows are hidden whatever the display settings, as the built-in item properties window hides them while it shows the coordinate system of an item. Not saved: set it back to `false` when done. Stays `false` while no machine is shown |
 | `GetModelItemEditingMode()` / `SetModelItemEditingMode(value)` | The mode of editing model items that the built-in item properties window turns on while it is open: the selected items of the model formers of the operation are shown even where the display of their former is off, and curves are picked through the model. Not saved: set it back to `false` when done |
 | `GetActiveCSVisible()` / `SetActiveCSVisible(value)` | The axes of the active coordinate system are shown in the 3D view. The same setting as the "Active coordinate system" option of the application settings: **global for all work modes and saved with the settings** — set it back to the value read before when done |
 | `GetGroundPlaneVisible()` / `SetGroundPlaneVisible(value)` | The ground plane is shown in the 3D view. The same setting as the "Environment" item of the view cube menu: **global and saved with the settings** — set it back to the value read before when done |
-| `GetObjectColored(mode, objectType)` / `SetObjectColored(mode, objectType, isColored)` (throw) · `TryGetObjectColored(mode, objectType, out status)` / `TrySetObjectColored(mode, objectType, isColored, out status)` | The items of `objectType` are drawn in the work mode in their own colors: `true` draws each item in its own color, `false` draws all of them in the one color of the display settings of the object. The single color option of the display settings is the reverse of this value. Only `awoGeomModel`, `awoMachiningResult`, `awoTool` and `awoToolPath` have this setting: for another object, or a mode or object outside its enumeration, the call fails (`rsError`) and `SetObjectColored` changes nothing, while `GetObjectVisibility` / `SetObjectVisibility` take any object. Setting it changes the display setting itself: **global for all projects and saved with the settings** — set it back to the value read before when done. Raw: `GetObjectColored(mode, objectType, out TResultStatus) → boolean`, `SetObjectColored(mode, objectType, isColored, out TResultStatus)` |
 
 `ICamApiViewPort.SaveImage` draws the view with `ActiveCSVisible` and `GroundPlaneVisible` as they are.
 
@@ -403,8 +402,8 @@ helper class `FiltersManagerHelper`.
 
 | Helper method | Description |
 |---|---|
-| `GetFilterEnabled(filterType)` | Whether the filter type is enabled; `false` for a filter type outside its enumeration |
-| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type. A filter type outside its enumeration changes nothing |
+| `GetFilterEnabled(filterType)` | Whether the filter type is enabled |
+| `SetFilterEnabled(filterType, isEnabled)` | Enables or disables the filter type; the change applies to the 3D view at once |
 
 `TWorkFilterType`: `awfGroup` (groups) · `awfPoint` (points) · `awfCurve` (curves) · `awfMesh`
 (meshes) · `awfFace` (faces) · `awfEdge` (edges) · `awfVertex` (vertices).
@@ -1058,7 +1057,7 @@ visual object at the moment it is added (`SetColor` before `AddMesh`).
 | `AddTriangle(i1, i2, i3)` | Adds a triangle referencing vertex indices |
 | `AddVertexColored(p, normal, color) → int` | Vertex with a per-vertex `$AARRGGBB` colour, interpolated across the triangle |
 | `AddVertexUV(p, normal, u, v) → int` | Vertex with a texture coordinate (0..1, origin at the image's lower-left) |
-| `AddVertices(coords, normals = default)` | **Bulk** vertices from flat spans — `X,Y,Z` per vertex; empty normals means a default up-normal |
+| `AddVertices(coords, normals = default)` | **Bulk** vertices from flat spans — `X,Y,Z` per vertex; empty normals means a default up-normal. The new vertices are indexed on from `GetVertexCount()` |
 | `AddTriangles(indices)` | **Bulk** triangles from a flat index span, 3 per triangle |
 | `AddVerticesColored(coords, normals, colors)` | Bulk colored variant — one packed colour per vertex |
 | `AddVerticesUV(coords, normals, uvs)` | Bulk UV variant — one `U,V` pair per vertex |

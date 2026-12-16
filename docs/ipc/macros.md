@@ -83,10 +83,6 @@ as-is).
 Each method requires an active recording session; called before `Start` or after `Stop`
 it fails with `rsError` ("Macro recording is not started").
 
-> Replaces the former single `CaptureProjectState(captureMachine, captureWorkpiece,
-> captureStrategy)` call — the three `Add*State` methods map 1:1 to its flags, and
-> `AddRecognizeFeature` is new.
-
 `AddOperationsState(operationIds)` of the CAMAPI commands manager has no IPC counterpart.
 
 ## Discovering a command's parameters
@@ -98,8 +94,8 @@ schema := commands.GetCommandSchema()
 fields := schema.GetFlatCommand(commandType)
 ```
 
-`commandType` is a value of the `TMacroCommandType` enum — enumerate it to learn the
-available command types.
+`commandType` is a value of the `TMacroCommandType` enum (namespace `CAMAPI.Macros`; its values are
+listed in [../api/application.md](../api/application.md#macro-enumerations)).
 
 `fields` describes one command:
 

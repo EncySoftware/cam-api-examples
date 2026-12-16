@@ -181,12 +181,10 @@ The IPC evaluator carries the full kinematic API of `ICamApiMachineEvaluator` �
 
 | Source | Helper | Notes |
 |---|---|---|
-| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper throws on `rsError` |
+| `ICamIpcMachine.CreateEvaluator()` | `machineCom.CreateEvaluator()` | Your own kinematic solver. Seed it with the state of an operation — axes, flips, robot mode, setup CS, external axes — through `operationCom.InitMachineEvaluator(evalCom)` before `CalcNextPos5D`, otherwise it solves with default flips and a disabled positioner. That helper does not check the status of the call: to read it, call `ICamIpcTechOperation.InitMachineEvaluator(evaluator, ref ctx)` raw |
 | `ICamIpcMcdChannel.GetMachineEvaluator(ctx)` | `channelCom.MachineEvaluator()` | Live evaluator at the simulation cursor of a channel ([nc-simulation.md](nc-simulation.md#icamipcmcdchannel--simulation-channels)). Reflects the last simulated frame — read it on a paused or stepped cursor. Its mutating methods act on the live simulation machine state |
 | `ICamIpcApplicationMainForm.GetGlobalMachineEvaluator(ctx)` | `mainFormCom.GetGlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Fails when the project has no machine to show |
 | `ICamIpcMachineCLDReceiver.GetMachineEvaluator()` | `receiverCom.MachineEvaluator()` | The live evaluator of an operation that makes machine CLData; valid for the duration of the solver call only ([nc-simulation.md](nc-simulation.md#icamipcmachinecldreceiver--machine-side-receiver)) |
-
-An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamipcredundantaxesoptimizer) of an operation puts into a machine pose.
 
 ### Helper methods
 

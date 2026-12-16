@@ -1,9 +1,9 @@
 # 2.5D Features of Drawings — CAMAPI Reference
 
-> Read the 2.5D features of the drawings (SCAD drawings) in the geometry tree: the outline of the part, holes, pockets, windows, slots, bosses and turned features — their levels, section loops, wall and edge attributes, array members, shapes — plus the part itself with its stock thickness and the views of the sheet, and the annotations (PMI) bound to each of them. You need it to build machining from a drawing: the feature gives the geometry in its own LCS, the bound annotations give tolerances, threads and roughness. Read only.
+> Read the 2.5D features of the drawings (SCAD drawings) in the geometry tree: the outline of the part, holes, pockets, windows, slots, bosses and turned features — their levels, section loops, wall and edge attributes, array members, shapes — plus the part itself with its stock thickness and the views of the sheet, and the annotations (PMI) bound to each of them. You need it to build machining from a drawing: the feature gives the geometry in its own LCS, the bound annotations give tolerances, threads and roughness. Where the analysis of the drawing got a feature wrong, the part takes edits of it: bind or unbind an annotation, set a level, change the kind of a feature, add or delete a feature ([§8](#edits-of-the-drawing-analysis)).
 
 **Namespace:** `CAMAPI.Feature25D`; the feature types are in `CAMAPI.FeatureFinder`, the annotations in `CAMAPI.Pmi`
-**Helpers:** `Feature25DHelper` and `Feature25DViewHelper` in `CAMAPI.DotnetHelper.Feature25D` (a namespace of its own, add the `using`); `GetFeaturesByType` in `FeatureFinderHelper`; the annotations — the Pmi helpers ([pmi.md](pmi.md))
+**Helpers:** `Feature25DHelper`, `Feature25DViewHelper` and `Feature25DEditHelper` in `CAMAPI.DotnetHelper.Feature25D` (a namespace of its own, add the `using`); `GetFeaturesByType` in `FeatureFinderHelper`; the annotations — the Pmi helpers ([pmi.md](pmi.md))
 **Over IPC:** not available. These interfaces are in process only: CAMIPC does not give them, and there is no `CAMIPC.Feature25D` library
 **Related:** [feature-finder.md](feature-finder.md) (`ICamApiFeature`, `ICamApiFeatureFinder`), [pmi.md](pmi.md) (`ICamApiPmi`, `ICamApiPmiCallout`), [geometry.md §9](geometry.md#9-icamapicurve-and-icamapicurve5d) (`ICamApiCurve`)
 
@@ -18,7 +18,7 @@
 5. [Shapes: ICamApi25DRectangle, ICamApi25DSlot](#5-shapes-icamapi25drectangle-icamapi25dslot)
 6. [Turned features: ICamApi25DTurned, ICamApi25DSpan](#6-turned-features-icamapi25dturned-icamapi25dspan)
 7. [Annotations: ICamApi25DPmiBinding](#7-annotations-icamapi25dpmibinding)
-8. [ICamApi25DPart](#8-icamapi25dpart)
+8. [ICamApi25DPart](#8-icamapi25dpart) — views of the sheet, [unbound annotations](#unbound-annotations), [edits of the drawing analysis](#edits-of-the-drawing-analysis)
 9. [Enum reference](#9-enum-reference)
 10. [Full example](#10-full-example)
 11. [Pitfalls](#11-pitfalls)
@@ -41,8 +41,11 @@ ICamApiFeatureFinder.GetFeaturesByType(caft25D…)
   │         └─ Pmi[i]     → ICamApi25DPmiBinding → Pmi → ICamApiPmi
   └─ ICamApiFeature  (FeatureType caft25DPart)
        └─ (QI) ICamApi25DPart
-            ├─ Pmi[i]     → ICamApi25DPmiBinding
-            └─ View[i]    → ICamApi25DView        (views of the sheet)
+            ├─ Pmi[i]         → ICamApi25DPmiBinding
+            ├─ View[i]        → ICamApi25DView        (views of the sheet)
+            ├─ UnboundPmi[i]  → ICamApi25DPmiBinding  (annotations bound nowhere)
+            ├─ Edit[i]        → ICamApi25DEdit        (edits of the drawing analysis)
+            └─ BindPmi, UnbindPmi, SetLevel, SetFeatureKind, AddFeature, DeleteFeature, RemoveEdit
 ```
 
 - **Feature types.** `caft25DOutline` — the outer contour of the part (the material inside). `caft25DHole`, `caft25DPocket`, `caft25DSlot`, `caft25DWindow` — cuts: the material inside the loops is removed between the levels. `caft25DBoss` — a body: the material inside stays. `caft25DTurned` — a turned feature ([§6](#6-turned-features-icamapi25dturned-icamapi25dspan)). `caft25DPart` — the part of the drawing: thickness, size and general annotations ([§8](#8-icamapi25dpart)).
@@ -51,8 +54,8 @@ ICamApiFeatureFinder.GetFeaturesByType(caft25D…)
 - **Indexes** are `0..Count-1`; an index outside is an error.
 - **Absent items.** An interface property or result is nil when the item is absent: the helper returns a null wrapper — check `.IsNull`. A string is empty when absent; COM interop gives `null` for it, the helpers return `""`.
 - **Texts "for the log"** (`Assumption`, `Note`, `Title`) explain the analysis: they come in English, are not localized, and are not for the user interface and not for parsing.
-- **Live objects and copies.** `ICamApi25DFeature` and `ICamApi25DPart` are one object per feature and give its current data. The objects got from them — levels, loops, annotations, the shape, the turned surfaces, the views — are copies taken at the call and do not change.
-- **Change.** The data change when the drawing is exported again, and so does `ICamApiFeatureFinder.UpdateStamp`. Read a feature in one pass on the main thread (the export runs there too); read it again when `UpdateStamp` changes.
+- **Live objects and copies.** `ICamApi25DFeature` and `ICamApi25DPart` are one object per feature and give its current data. The objects got from them — levels, loops, annotations, the shape, the turned surfaces, the views, the edits — are copies taken at the call and do not change.
+- **Change.** The data change when the drawing is exported again or an edit is made ([§8](#edits-of-the-drawing-analysis)), and so does `ICamApiFeatureFinder.UpdateStamp`. Read a feature in one pass on the main thread (the export runs there too); read it again when `UpdateStamp` changes.
 
 ---
 
@@ -123,6 +126,8 @@ Call `GetFeaturesByType` on the main thread only: there the list is checked agai
 | `SourceObjectId(index)` | `long` | Drawing object `index` |
 | `PmiCount()` | `int` | Annotations of the feature with their roles |
 | `GetPmi(index)` | `ComWrapper<ICamApi25DPmiBinding>` | Annotation `index` ([§7](#7-annotations-icamapi25dpmibinding)) |
+| `IsEdited()` | `bool` | The feature has an edit of the user or an agent ([§8](#edits-of-the-drawing-analysis)): its kind, a level, an annotation, or it is added by an edit |
+| `DiffersFromDrawing()` | `bool` | An edit of the feature is kept against the drawing: a level the drawing defines differently, the curves of an added feature changed (see `Assumption`) |
 
 The callout summary is an `ICamApiPmiCallout` on an object of its own, without `ICamApiPmi`; read it with the helpers of [pmi.md §5](pmi.md#5-parsed-callouts-values-and-thread-designations) (`using CAMAPI.DotnetHelper.PmiParsed;`).
 
@@ -296,7 +301,7 @@ if (!turnedCom.IsNull)
 
 ## 7. Annotations: ICamApi25DPmiBinding
 
-An annotation of a feature (`ICamApi25DFeature.GetPmi(i)`) or of the part (`ICamApi25DPart.GetPmi(i)`) and how it is bound to it.
+An annotation of a feature (`ICamApi25DFeature.GetPmi(i)`) or of the part (`ICamApi25DPart.GetPmi(i)`) and how it is bound to it; an annotation bound nowhere comes the same way from `ICamApi25DPart.GetUnboundPmi(i)` ([§8](#unbound-annotations)).
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -309,6 +314,7 @@ An annotation of a feature (`ICamApi25DFeature.GetPmi(i)`) or of the part (`ICam
 | `Confidence()` | `double` | Confidence of the binding, 0..1 |
 | `BindMethod()` | `TCamApi25DBindMethod` | How the annotation was bound |
 | `SourceObjectId()` | `long` | Drawing object of the annotation; -1 — none (a hole table row without a tag) |
+| `Author()` | `TCamApi25DEditAuthor` | Who bound it: the analysis, the user or an agent (an edit, [§8](#edits-of-the-drawing-analysis)) |
 
 ```csharp
 using CAMAPI.DotnetHelper.PmiParsed;
@@ -345,6 +351,12 @@ The part of a drawing: the feature of type `caft25DPart` cast with `As25DPart()`
 | `TextUnits()` | `TCamApiPmiWrittenUnits` | Units of the drawing text: what a number written without a unit is in — the units of the file the drawing was imported from. `pwuNone` — not known (a drawing made in SCAD: project units) or neither mm nor inches. Values in project units: `ICamApiPmiValue.NominalInProjectUnits` |
 | `ViewCount()` | `int` | Views of the sheet the drawing analysis tied to the part: the main view and the views projected from it (side views, sections, details); a view it could not tie (an isometric view) or a view without a scale is not here. 0 — the drawing was not analyzed, or the part was read from a file written before the views were kept: export the drawing again |
 | `GetView(index)` | `ComWrapper<ICamApi25DView>` | View `index` ([below](#views-of-the-sheet-icamapi25dview)) |
+| `UnboundPmiCount()` | `int` | Annotations of the drawing bound neither to a feature nor to the part ([below](#unbound-annotations)) |
+| `GetUnboundPmi(index)` | `ComWrapper<ICamApi25DPmiBinding>` | Unbound annotation `index` |
+| `EditCount()` | `int` | Edits of the drawing analysis by the user and agents, in their order ([below](#edits-of-the-drawing-analysis)) |
+| `GetEdit(index)` | `ComWrapper<ICamApi25DEdit>` | Edit `index` ([below](#icamapi25dedit)) |
+| `BindPmi`, `UnbindPmi`, `SetLevel`, `SetFeatureKind`, `AddFeature`, `DeleteFeature` | `TCamApi25DEditStatus` | Edits of the drawing analysis ([below](#edits-of-the-drawing-analysis)) |
+| `RemoveEdit(index)` | `bool` | Remove edit `index` of the list, as if it was not made; `false` — the index is out of the list |
 
 The material, the surface treatment and the heat treatment are the `Text` of the annotation bound with that parameter:
 
@@ -407,6 +419,95 @@ for (var i = 0; i < viewCount; i++)
 ```
 
 > **Direct access (IDL):** `ICamApi25DPart.ViewCount`, `View[Index]` → `ICamApi25DView`; the members of `ICamApi25DView` are read-only properties.
+
+### Unbound annotations
+
+`UnboundPmiCount()` / `GetUnboundPmi(index)` give the annotations of the drawing bound neither to a feature nor to the part: dimensions, leaders, roughness marks, tolerance frames, datums, texts out of the title block and the tables. Each comes as an `ICamApi25DPmiBinding` with `Role` `ca25prGeneral` and `Parameter` `ca25ppUnknown`; its `SourceObjectId()` is what `BindPmi` takes to bind it.
+
+### Edits of the drawing analysis
+
+An agent corrects what the analysis of the drawing found with the edit methods of the part. Each edit is kept by SCAD with the drawing, apart from what the analysis found, and every analysis merges it with what it finds: running Analyze drawing again does not replace it. The project is saved with it, and each edit is one undo step of SCAD. The edits are listed by `EditCount()` / `GetEdit(index)` ([ICamApi25DEdit](#icamapi25dedit)), the agent's own ones with `Author` `ca25eaAgent`.
+
+- **Which features.** An edit applies to the features of the drawing that keeps this part. A feature is named by its `DrawingFeatureId()` (an `int`, not the string `ICamApiFeature.Id`); -1 names the part where the method allows it.
+- **Result.** Each method returns a `TCamApi25DEditStatus`: `ca25esApplied` and `ca25esConflict` — the edit is taken; any other value — it is not taken and no edit is added ([enum](#tcamapi25deditstatus)). The helpers return the status and do not throw on it.
+- **When the features change.** The features and the part get the result at once; while a feature recognition runs, when it ends. Then `ICamApiFeatureFinder.UpdateStamp` changes; the feature numbers stay, so operations keep their features.
+- **Main thread only.** A call from another thread is an error.
+- **`note`** — why the edit is made, for the log of the edits (`ICamApi25DEdit.Note`); an edit repeated on many drawings goes into the analysis. The helpers default it to `""`, except `AddFeature`, where it is required.
+
+| Helper method | Description |
+|---|---|
+| `BindPmi(sourceObjectId, featureId, role, parameter, parameterIndex, note = "")` | Bind annotation `sourceObjectId` (bound, unbound or of the part) to feature `featureId` (-1 — to the part) with `role`, `parameter` and `parameterIndex` as in `ICamApi25DPmiBinding`: for `ca25ppDiameter`, `ca25ppDepth`, `ca25ppHeight` the level, for `ca25ppDimensionSurface` the annotation of the feature, -1 otherwise. At a feature it replaces the bindings of that annotation to it; at the part, the binding with the same `parameter`. A callout bound as `ca25prSize`, `ca25prCallout` or `ca25prDepth` goes to the callout summary of the feature (`GetCallout()`), its thread to the caption of the feature |
+| `UnbindPmi(sourceObjectId, featureId, note = "")` | Unbind annotation `sourceObjectId` from feature `featureId` (-1 — from the part). Bound nowhere else, it becomes unbound (`GetUnboundPmi`) |
+| `SetLevel(featureId, levelIndex, reference, offset, isKnown = true, note = "")` | Set level `levelIndex` of feature `featureId`: `reference` and `offset` as in `ICamApi25DLevel` — `ca25lrStockTop`, -10: 10 deep from the top of the stock; `ca25lrStockBottom`, 0: through; `ca25lrValue`: `offset` is the height; `ca25lrFeature` is not taken. `isKnown` false keeps the level an assumption. A level the drawing defines differently keeps the edit and gives `ca25esConflict` |
+| `SetFeatureKind(featureId, kind, note = "")` | Change the kind of feature `featureId` between a cut (hole, pocket, window, slot) and a boss: the loops change their direction, the levels stay. Not for the outer contour of the part and not for a turned feature |
+| `AddFeature(kind, curveIds, openCurveIds, fromBack, bottomReference, bottomOffset, isKnown, note, out featureId)` | Add a feature of `kind` by curves of the drawing, given by their drawing objects: lines, arcs, circles, contours — the feature takes the closed contour of the largest area they make. `openCurveIds` — those of them that are open sides (empty — none). The contour lies in a view of the part (the main view first); Z goes to the viewer of that view, and `fromBack` turns it away from the viewer: the feature opens on the far side of the part. The top level is the top of the stock along Z; the bottom level is `bottomReference`, `bottomOffset`, `isKnown` as in `SetLevel`. `featureId` — the number of the new feature, never given before. A feature the analysis later finds by the same curves is taken into the added one, with its annotations. When the curves are deleted, the feature stays as it was added and the edit gets `ca25esConflict`. `curveIds` and `openCurveIds` are `ReadOnlySpan<long>` (pass a `long[]`) |
+| `DeleteFeature(featureId, note = "")` | Delete feature `featureId`: its annotations bound nowhere else become unbound, and the levels of other features referenced to its levels become fixed heights. For a feature added by an edit, the adding is removed. Not for the outer contour of the part and not for a turned feature |
+| `RemoveEdit(index)` | Remove edit `index` of `GetEdit` as if it was not made — one undo step of SCAD; main thread only. `false` — the index is out of the list |
+
+```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.DotnetHelper.Feature25D;
+using CAMAPI.Feature25D;
+
+// partCom: ComWrapper<ICamApi25DPart>; holeCom: ComWrapper<ICamApi25DFeature> of the same drawing;
+// depthText: the text of the dimension to bind; main thread
+var unboundCount = partCom.UnboundPmiCount();
+for (var i = 0; i < unboundCount; i++)
+{
+    using var bindingCom = partCom.GetUnboundPmi(i);
+    using var pmiCom = bindingCom.GetPmi();
+    if (pmiCom.Text() != depthText)
+        continue;
+    // the depth of level 1 of the hole from its top level
+    var status = partCom.BindPmi(bindingCom.SourceObjectId(), holeCom.DrawingFeatureId(),
+        TCamApi25DPmiRole.ca25prDepth, TCamApi25DPmiParameter.ca25ppDepth, 1, "depth dimension next to the hole");
+    if (status != TCamApi25DEditStatus.ca25esApplied && status != TCamApi25DEditStatus.ca25esConflict)
+        Console.WriteLine($"not taken: {status}");
+    break;
+}
+
+// a pocket the analysis did not find, 5 deep from the top of the stock
+long[] curveIds = { 101, 102, 103, 104 };   // drawing objects of its contour
+var addStatus = partCom.AddFeature(TCamApi25DFeatureKind.ca25fkPocket, curveIds, Array.Empty<long>(), false,
+    TCamApi25DLevelReference.ca25lrStockTop, -5, true, "pocket missed by the analysis", out var pocketId);
+```
+
+#### ICamApi25DEdit
+
+An edit of the drawing analysis by the user or an agent (`GetEdit(index)`) — a copy taken at the call. An edit stands above the analysis: where the drawing gives otherwise, the edit stays and `Status` tells it. The fields an operation does not use are empty: -1, the `…Unknown` value of the enum, 0. Helper: `Feature25DEditHelper` (`CAMAPI.DotnetHelper.Feature25D`).
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `Operation()` | `TCamApi25DEditOperation` | What the edit does |
+| `Author()` | `TCamApi25DEditAuthor` | Who made it |
+| `Status()` | `TCamApi25DEditStatus` | How it lies after the last analysis |
+| `FeatureId()` | `int` | The feature (`DrawingFeatureId`); -1 — the part (binding of an annotation) |
+| `SourceObjectId()` | `long` | `ca25eoBindPmi`, `ca25eoUnbindPmi`: drawing object of the annotation |
+| `Role()` | `TCamApi25DPmiRole` | `ca25eoBindPmi`: what the annotation gives |
+| `Parameter()` | `TCamApi25DPmiParameter` | `ca25eoBindPmi`: what the annotation defines |
+| `ParameterIndex()` | `int` | `ca25eoBindPmi`: the level or the annotation the parameter refers to, as `ICamApi25DPmiBinding.ParameterIndex` |
+| `LevelIndex()` | `int` | `ca25eoSetLevel`: the level |
+| `Reference()` | `TCamApi25DLevelReference` | `ca25eoSetLevel`: what the level is measured from; `ca25eoAddFeature`: of the bottom level |
+| `Offset()` | `double` | `ca25eoSetLevel`: offset from the reference along the feature Z, as `ICamApi25DLevel.Offset`; `ca25eoAddFeature`: of the bottom level |
+| `IsKnown()` | `bool` | `ca25eoSetLevel`, `ca25eoAddFeature`: the level is known (`false` — an assumption, as `ICamApi25DLevel.IsKnown`) |
+| `FeatureKind()` | `TCamApi25DFeatureKind` | `ca25eoSetFeatureKind`, `ca25eoAddFeature`: the kind |
+| `CurveCount()` | `int` | `ca25eoAddFeature`: curves of the drawing the feature is made by |
+| `CurveId(index)` | `long` | Curve `index`: its drawing object |
+| `CurveIsOpen(index)` | `bool` | Curve `index` is an open side of the contour: no wall, the tool enters from outside |
+| `Note()` | `string` | Why the edit was made, as the author gave it, for the log |
+| `IsFromBack()` | `bool` | `ca25eoAddFeature`: the feature opens on the far side of its view (Z away from the viewer: a back feature) |
+
+```csharp
+var editCount = partCom.EditCount();
+for (var i = 0; i < editCount; i++)
+{
+    using var editCom = partCom.GetEdit(i);
+    Console.WriteLine($"{i}: {editCom.Operation()} by {editCom.Author()}, feature {editCom.FeatureId()}: " +
+                      $"{editCom.Status()} {editCom.Note()}");
+}
+```
+
+> **Direct access (IDL):** the edit methods of `ICamApi25DPart` return `TCamApi25DEditStatus` and take no `TResultStatus`; `AddFeature` takes the curve ids as a pointer and a count (`CurveIds`, `CurveCount`, `OpenCurveIds`, `OpenCurveCount`) — the helper passes them from the spans.
 
 ---
 
@@ -519,11 +620,66 @@ What an annotation defines in the feature (`Parameter`); the level or the annota
 | 21 | `ca25ppSurfaceTreatment` | Surface treatment or coating of the part (a technical requirement or a field of the title block): the text of the annotation is the treatment. The field of the title block comes twice: `ca25ppTitleBlock` and `ca25ppSurfaceTreatment` (`ICamApi25DPart.Pmi`) |
 | 22 | `ca25ppHeatTreatment` | Heat treatment of the part (a technical requirement or a field of the title block): the text of the annotation is the treatment. The field of the title block comes twice: `ca25ppTitleBlock` and `ca25ppHeatTreatment` (`ICamApi25DPart.Pmi`) |
 
+### TCamApi25DEditAuthor
+
+Who bound an annotation (`ICamApi25DPmiBinding.Author`) or made an edit (`ICamApi25DEdit.Author`). Fallback: `ca25eaUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25eaUnknown` | The source does not tell |
+| 1 | `ca25eaAnalysis` | The drawing analysis |
+| 2 | `ca25eaUser` | The user: an edit on the Features page of the drawing |
+| 3 | `ca25eaAgent` | An agent: an edit through this API (`BindPmi` and the other edit methods of `ICamApi25DPart`) |
+
+### TCamApi25DEditOperation
+
+What an edit does (`ICamApi25DEdit.Operation`). Fallback: `ca25eoUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25eoUnknown` | The source does not tell |
+| 1 | `ca25eoBindPmi` | An annotation bound to a feature or to the part (`BindPmi`) |
+| 2 | `ca25eoUnbindPmi` | An annotation unbound from a feature or from the part (`UnbindPmi`) |
+| 3 | `ca25eoSetLevel` | A level of a feature set (`SetLevel`) |
+| 4 | `ca25eoSetFeatureKind` | The kind of a feature changed (`SetFeatureKind`) |
+| 5 | `ca25eoAddFeature` | A feature added by curves of the drawing (`AddFeature`) |
+| 6 | `ca25eoDeleteFeature` | A feature deleted (`DeleteFeature`) |
+
+### TCamApi25DEditStatus
+
+How an edit lies: the result of an edit method and `ICamApi25DEdit.Status`. An edit that is not applied when it is made does not go to the list of the edits. Fallback: `ca25esUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25esUnknown` | The source does not tell |
+| 1 | `ca25esApplied` | Applied |
+| 2 | `ca25esConflict` | Applied, but the drawing gives otherwise (a level the drawing defines differently, the curves of an added feature changed): the edit is kept, the feature differs from the drawing (`ICamApi25DFeature.DiffersFromDrawing`) |
+| 3 | `ca25esNoFeature` | No feature with that number (`DrawingFeatureId`) |
+| 4 | `ca25esNoAnnotation` | No such annotation: the object is deleted, is not an annotation, or the annotation is not bound there |
+| 5 | `ca25esNoLevel` | No such level, or the parameter index is out of the levels (the annotations) of the feature |
+| 6 | `ca25esRefused` | The edit does not fit the feature: the outer contour of the part, a turned feature, a level referenced to another feature, a title block field |
+| 7 | `ca25esNoContour` | Adding a feature: a curve is not in the drawing, or the curves make no closed contour inside a view of the part |
+| 8 | `ca25esBadData` | The edit is malformed: an unknown value, a role or a kind not given |
+| 9 | `ca25esNotAnalyzed` | The drawing was not analyzed (no Analyze drawing on its plane), or SCAD does not take edits |
+
+### TCamApi25DFeatureKind
+
+Kind of a feature in an edit (`SetFeatureKind`, `AddFeature`), as `TCamApiFeatureType` `caft25DHole..caft25DBoss`. Fallback: `ca25fkUnknown`.
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `ca25fkUnknown` | Not given |
+| 1 | `ca25fkHole` | Hole (`caft25DHole`): a cut |
+| 2 | `ca25fkPocket` | Pocket (`caft25DPocket`): a cut |
+| 3 | `ca25fkWindow` | Through window (`caft25DWindow`): a cut |
+| 4 | `ca25fkSlot` | Slot (`caft25DSlot`): a cut |
+| 5 | `ca25fkBoss` | Boss (`caft25DBoss`): a body, the material inside stays |
+
 ---
 
 ## 10. Full example
 
-A utility extension lists the parts and the features of the drawings of the active project: levels, loops, the callout summary and the assumptions.
+A utility extension lists the parts and the features of the drawings of the active project: levels, loops, the callout summary and the assumptions. It only reads; the edits are in [§8](#edits-of-the-drawing-analysis).
 
 ```csharp
 using CAMAPI.Application;
@@ -580,7 +736,8 @@ public static void ListDrawingFeatures(ComWrapper<ICamApiApplication> applicatio
             output.WriteLine($"{featureCom.Caption()} [{featureType}] in {featureCom25.DrawingNode()}: " +
                              $"{featureCom25.Shape()}, {featureCom25.PlaceCount()} member(s)" +
                              (featureCom25.IsIncomplete() ? ", incomplete" : "") +
-                             (featureCom25.IsAmbiguous() ? ", ambiguous" : ""));
+                             (featureCom25.IsAmbiguous() ? ", ambiguous" : "") +
+                             (featureCom25.IsEdited() ? ", edited" : ""));
 
             var levelCount = featureCom25.LevelCount();
             for (var i = 0; i < levelCount; i++)
@@ -618,11 +775,14 @@ Call it inside `IExtensionUtility.Run` and turn any exception into `rsError` ([e
 
 - **Not over IPC.** An IPC client cannot read these features: there is no CAMIPC mirror.
 - **Refused while recognition runs.** `GetFeaturesByType` fails with `rsError` while `IsUpdating()` is `true`; its helper throws. Check `IsUpdating()` first or ask again later.
-- **Main thread.** Call `GetFeaturesByType` and read the features on the main thread; from another thread the list is read without synchronization.
-- **Read in one pass.** A new export of the drawing changes the data of a live `ICamApi25DFeature` / `ICamApi25DPart` and `UpdateStamp`. Read a feature in one pass and read it again when `UpdateStamp()` changes; the levels, loops, shapes and annotations you already took do not change.
+- **Main thread.** Call `GetFeaturesByType` and read the features on the main thread; from another thread the list is read without synchronization. The edit methods and `RemoveEdit` work on the main thread only: from another thread the call is an error.
+- **Read in one pass.** A new export of the drawing or an edit changes the data of a live `ICamApi25DFeature` / `ICamApi25DPart` and `UpdateStamp`. Read a feature in one pass and read it again when `UpdateStamp()` changes; the levels, loops, shapes and annotations you already took do not change.
 - **Stock levels follow the drawing's stock.** `Height` of a stock level is resolved by `ICamApi25DPart.Thickness`; for your own stock recompute it with `Reference` and `Offset` along this feature's Z.
 - **Segment parameters refer to the curve as given.** Change a copy from `GetCurve()` (for example `Inverse()`) only after you have mapped the segments; each `GetCurve()` call gives a new copy.
 - **Texts for the log.** `Assumption`, `Note` and `Title` are English explanations of the analysis: do not show them as UI text and do not parse them.
 - **Annotations are copies.** `ICamApi25DPmiBinding.GetPmi()` is the annotation as it was when the drawing was exported, not the live drawing annotation.
 - **Title-block fields come twice.** A field of the title block with the material, the surface treatment or the heat treatment is two bindings of the same annotation in `ICamApi25DPart.GetPmi`: `ca25ppTitleBlock` and its meaning. Filter by `Parameter()` instead of counting the bindings.
 - **No views in an older file.** `ViewCount()` is 0 when the drawing was not analyzed or the part was read from a file written before the views were kept: export the drawing again.
+- **Check the status of an edit.** The edit methods do not throw on a refused edit: they return `TCamApi25DEditStatus`, and only `ca25esApplied` and `ca25esConflict` mean the edit is taken. A refused edit leaves no trace in `GetEdit`.
+- **Features are named by `DrawingFeatureId`.** The `featureId` of the edit methods and `ICamApi25DEdit.FeatureId` is the `int` `DrawingFeatureId()` of the feature, not the string `ICamApiFeature.Id`; -1 is the part.
+- **Edits outlive the analysis.** Analyze drawing again merges the edits with what it finds instead of replacing them; an edit the drawing contradicts stays with `ca25esConflict` and the feature reports `DiffersFromDrawing()`. Take an edit back with `RemoveEdit`.

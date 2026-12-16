@@ -39,7 +39,7 @@ This documentation is written for Claude instances helping developers write plug
 
 ### CAMAPI domain reference
 - [Application & singletons](api/application.md) — ICamApiApplication, utilities, macros, events, collections
-- [Entry points](api/entry-points.md) — every entry-point interface, IExtensionManager, IExtensionStorage, IExtensionLogger, the license check inside an assembly, tech solvers
+- [Entry points](api/entry-points.md) — every entry-point interface, IExtensionManager, IExtensionStorage, IExtensionLogger, tech solvers
 - [Project](api/project.md) — ICamApiProject, technologist, tech operations, parts, stages, snapshots, etalon projects
 - [Geometry](api/geometry.md) — model tree, entities, faces, curves, mesh, coordinate systems, GeomPicker, sketcher, point snapper, nesting
 - [CAD](api/cad.md) — CAD modelling: sketches, DXF / GSF import, extrude, revolve, cut / union / intersect, fillet, chamfer, draft, bodies, sketch on a body face

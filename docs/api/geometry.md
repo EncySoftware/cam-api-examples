@@ -137,7 +137,7 @@ Helper class: `GeometryModelHelper` in `CAMAPI.DotnetHelper` (the nesting entry 
 | `UnregisterHandler(ident, out status)` | Raw only. Remove a previously registered handler by its `ident` |
 | `SaveToEtalonReceiver(receiverCom)` | Save the model to an etalon receiver, to compare it in unit tests |
 
-`AddCadGroup` is the entry point to the CAD axis (GeCAD) that sits on top of the geometry model: `modelCom.AddCadGroup("Fixtures")`.
+`AddCadGroup` is the entry point to the CAD axis (GeCAD) that sits on top of the geometry model: `modelCom.AddCadGroup("Fixtures")`. A node selected in the tree does not replace the given LCS and adds no sketch to the new group.
 
 ### Finding a node by name
 
@@ -439,7 +439,7 @@ Helpers: `CSGeometryEntityHelper.Matrix`, `FaceGeometryEntityHelper.Face`, `Curv
 
 #### ICamApiPmiGeometryEntity (etPmi)
 
-A PMI annotation or a thread of an imported model: cast the entity to `ICamApiPmiGeometryEntity` — helper `entityCom.AsPmiGeometryEntity()` (`PmiGeometryEntityHelper`, a null wrapper for an entity of another type). PMI has its own documentation page: [pmi.md](pmi.md).
+A PMI annotation or a thread of an imported model: cast the entity to `ICamApiPmiGeometryEntity` — helper `entityCom.AsPmiGeometryEntity()` (`PmiGeometryEntityHelper`, a null wrapper for an entity of another type). PMI has its own documentation page: [pmi.md](pmi.md). It also covers the other PMI members declared in `CAMAPI.GeomModel`: `ICamApiPmiDrawnText`, `ICamApiPmiAssociation`, `ICamApiPmiAssociationList`, `TCamApiPmiTextRole` and `TCamApiPmiAssociationRole`.
 
 #### ICamApiImportedGeometryEntity (imported folder metadata)
 
@@ -605,7 +605,7 @@ Helper class: `LoopHelper`.
 | `Current()` | `ICamApiCoEdge` | Current co-edge |
 | `Reset()` | — | Back to the start |
 
-`CoEdgeIteratorHelper.AsEnumerable()` walks it with `Reset` / `Current` / `Next` and disposes each co-edge after the loop body.
+These methods have no helpers — call them inside `Invoke`. `CoEdgeIteratorHelper.AsEnumerable()` walks the iterator with `Reset` / `Current` / `Next` and disposes each co-edge after the loop body; `loopCom.EnumerateCoEdges()` does the same without taking the iterator.
 
 ### ICamApiCoEdge
 

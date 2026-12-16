@@ -151,9 +151,9 @@ Mirrors `ICAMAPIGeometryModel`. Obtained from the project: `projectCom.GeomModel
 
 Methods that are **identical** between CAMAPI and CAMIPC: `DeselectAll()`.
 
-Properties `RootNode` and `ActiveNode` (RW) have the same semantics; helpers `ActiveNode()` and `SetActiveNode(nodeCom)` (throws if the node is not a folder) — `RootNode` has no IPC helper. `GetFaceListOfSelected` and `SaveToEtalonReceiver` are **not present** on `ICamIpcGeometryModel`.
+Properties `RootNode` (R) and `ActiveNode` (RW) have the same semantics; helpers `ActiveNode()` and `SetActiveNode(nodeCom)` (throws if the node is not a folder) — `RootNode` has no IPC helper. `GetFaceListOfSelected` and `SaveToEtalonReceiver` are **not present** on `ICamIpcGeometryModel`.
 
-`AddScadDrawing` creates a SCAD drawing with one plane under `parent` (null means the model root) and returns its node; `AsScadModel(ctx)` of that node gives the SCAD model (`IScadIpcModel`).
+`AddScadDrawing` creates a SCAD drawing with one plane under `parent` (null means the model root) and returns its node; `AsScadModel(ctx)` of that node gives the SCAD model (`IScadIpcModel`). For a node that is not a SCAD drawing `AsScadModel` returns nil with a successful status; it reports an error when SCAD is not available.
 
 ### Observing selection changes
 
@@ -268,7 +268,7 @@ Mirrors the CAMAPI additions in [`../api/geometry.md`](../api/geometry.md#analyt
 
 - `ICamIpcFace` has `SurfaceKind` (`TCamIpcSurfaceKind`: `skIpcOther`, `skIpcPlanar`, `skIpcCylindrical`, `skIpcConical`, `skIpcSpherical`, `skIpcToroidal`), `GetMinCurvatureRadius(tol)`, `GetMaxCurvatureRadius(tol)`, `GetPlane`, `GetCylinder`, `GetCone`, `GetSphere`, `GetTorus` — same out-parameters and boolean returns as CAMAPI. Helpers of the same names in `FaceHelper`, plus `Surface()` and `SurfaceKind()`.
 - `ICamIpcFace.CreateEvaluator()` → `ICamIpcFaceEvaluator` (`FindNearestPoint(point, tol, out uv)`, `GetNormalAt(uv)`), as `ICamApiFaceEvaluator` ([`../api/geometry.md`](../api/geometry.md#nearest-point-and-normal--icamapifaceevaluator)). Helpers: `faceCom.CreateEvaluator()` (null wrapper for a face whose geometry cannot be copied), `evaluatorCom.FindNearestPoint(point, tol)` → `(Found, UV)`, `evaluatorCom.GetNormalAt(uv)`.
-- `ICamIpcCoEdge` has `Edge` → `ICamIpcEdge` (`StartPoint`, `EndPoint`, `Length`).
+- `ICamIpcCoEdge` has `Edge` → `ICamIpcEdge` (`StartPoint`, `EndPoint`, `Length`). `Length` is the straight-line distance between the end points, not the length of the curve.
 
 ### Edge adjacency — ICamIpcEdgeAnalyzer
 
@@ -513,6 +513,16 @@ context description; `GetIgnoredContour` lists such contours.
 | `Run(autoAddSheets, ctx)`, `RunSheet(sheetIndex, keepPlaced, autoAddSheets, ctx)`, `CancelRun(ctx)` | Run all sheets / one sheet ("Re-run sheet", or "Nest the rest" with `keepPlaced`), stop the run |
 | `IsRunning`, `RunProgress` | Run state; progress 0..1 of the step being calculated |
 | `AllPartsFit`, `UnnestedCopyCount`, `PlacementCount`, `GetPlacement(i, ctx)` | Result → `ICamIpcNestingPlacement` |
+
+The objects taken from a nesting have the members of their CAMAPI counterparts, without a context,
+plus `GetInstanceId()`; they have no helpers, read them inside `Invoke`:
+
+| Interface | Members |
+|---|---|
+| `ICamIpcNestingSheet` | `Index` (R); `Length`, `Width`, `Height` (the thickness), `Margin`, `TechGap` (RW, project units); `HasResult`, `MaterialUse`, `OverallUse` (-1 when unknown), `UsedLength`, `Seconds`, `RemnantArea`, `PlacedCount` (R). Changing the size, the margin or the gap drops the result of the sheet and its pinned copies; a refused value is an error |
+| `ICamIpcNestingPart` | `Index`, `Caption` (R); `Quantity` (RW, 0 leaves the part out); `RequestedQuantity`, `PlacedQuantity`, `UnnestedQuantity`, `Id` (R, `Int64`, saved with the project) |
+| `ICamIpcNestingPlacement` | `PartIndex`, `SheetIndex`, `X`, `Y`, `AngleDeg`, `Mirrored` (R); `Manual` (RW — pin the copy: every run of the sheet keeps it where it is); `PartId` (R, `ICamIpcNestingPart.Id`) |
+| `ICamIpcNestingIgnoredContour` | `Caption`, `Reason`, `Closed` (R) |
 
 The objects taken from a nesting (sheet, part, placement, ignored contour) are valid until the
 nesting is changed by anything but that object; after that every call is an error — take them

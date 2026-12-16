@@ -755,8 +755,6 @@ Machine evaluator: stores the state of the machine and solves kinematic problems
 | `ICamApiApplicationMainForm.GlobalMachineEvaluator` | `mainFormCom.GlobalMachineEvaluator()` | The machine as it is shown in the main window; its axes move with the simulation. Shared with the application: read from it, do not move its axes. Null wrapper when the project has no machine to show. `GetCurrentWorkpieceCSWorldMatrix()` of it places the scene (the geometry model) in the machine |
 | `ICamApiMachineCLDReceiver.MachineEvaluator` | `receiverCom.MachineEvaluator()` | The evaluator of a solver that produces machine CLData; valid for the duration of the solver call only, must not be stored |
 
-An evaluator of your own is also what the [redundant axes optimizer](project.md#redundant-axes-optimizer--icamapiredundantaxesoptimizer) of an operation puts into a machine pose.
-
 ### Solving positions
 
 | Helper method | Returns | Description |
@@ -982,10 +980,11 @@ read it back with the matching `IsVector(out vecType)` / `IsVectorCustom(out cus
 is set with `SetLeadDir(enabled, dirType)` / `SetLeadDirCustom(enabled, fromPoint, toPoint)` and
 queried with `IsLeadDir(out enabled, out dirType)` / `IsLeadDirCustom(out enabled, out fromPoint, out toPoint)`.
 
-Enums: `TRobot6thAxisVecType` (`r6vtTop`=+Z, `r6vtBottom`=−Z, `r6vtLeft`=+Y, `r6vtRight`=−Y,
-`r6vtFar`=+X, `r6vtNear`=−X, `r6vtCustom`) · `TRobot6thAxisPointType` (`r6ptBase`, `r6ptElbow`,
-`r6ptCustom`) · `TRobot6thAxisTangentApproxType` (`r6tatPercent`, `r6tatDistance`) ·
-`TRobot6thAxisLeadDirType` (`r6ldX`, `r6ldY`, `r6ldZ`, `r6ldCustom`).
+Enums: `TRobot6thAxisVecType` (`r6vtTop` (0) = +Z, `r6vtBottom` (1) = −Z, `r6vtLeft` (2) = +Y,
+`r6vtRight` (3) = −Y, `r6vtFar` (4) = +X, `r6vtNear` (5) = −X, `r6vtCustom` (6)) ·
+`TRobot6thAxisPointType` (`r6ptBase` (0), `r6ptElbow` (1), `r6ptCustom` (2)) ·
+`TRobot6thAxisTangentApproxType` (`r6tatPercent` (0), `r6tatDistance` (1)) ·
+`TRobot6thAxisLeadDirType` (`r6ldX` (0), `r6ldY` (1), `r6ldZ` (2), `r6ldCustom` (3)).
 
 ```csharp
 using var sixthCom = machineConfigCom.Robot6thAxisControl();
@@ -1002,9 +1001,10 @@ robot rotary table, the "Align tool" of the setup tab; reads and writes `MEParam
 `SetVec(vecType, positioningMode)` / `SetVecCustom(customVec, positioningMode)` set it;
 `IsVec(out vecType, out positioningMode)` / `IsVecCustom(out customVec, out positioningMode)`
 read it back; `PositioningMode()` / `SetPositioningMode(mode)` access the mode alone, keeping the
-current vector. Enums: `TRobotRotaryTableVecType` (`artvAuto`=+Z, `artvTop`=+Z, `artvBottom`=−Z,
-`artvLeft`=+Y, `artvRight`=−Y, `artvFar`=+X, `artvNear`=−X, `artvCustom`) ·
-`TRobotRotaryTablePositioningMode` (`arpmToolAxis`, `arpmTooltipPoint`, `arpmMixed`).
+current vector. Enums: `TRobotRotaryTableVecType` (`artvAuto` (0) = +Z, `artvTop` (1) = +Z,
+`artvBottom` (2) = −Z, `artvLeft` (3) = +Y, `artvRight` (4) = −Y, `artvFar` (5) = +X, `artvNear` (6) = −X,
+`artvCustom` (7)) · `TRobotRotaryTablePositioningMode` (`arpmToolAxis` (0), `arpmTooltipPoint` (1),
+`arpmMixed` (2)).
 
 All `Set*` methods of both sub-objects throw on an error status.
 
