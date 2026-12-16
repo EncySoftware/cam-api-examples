@@ -21,7 +21,3 @@ The rules every ENCY extension follows, one line each. Read this page before wri
 9. An extension is a class implementing `IExtension` plus one role interface — utility, global, operation popup and the rest; `CAMAPI.ExtensionFactory` creates it by its id. Pick the role and open its example. → [Choosing an entry point](extension-entry-points.md#choosing-an-entry-point)
 10. A window only when the user asked for one. A modal WPF window runs on its own STA thread and gets plain values read before it opens, no COM inside; a window that stays open goes through `WindowHelper.ShowStaWindow`, which switches `ComWrapperSettings` to STA itself, and needs `IExtensionLazyUnloadable`. The ENCY inspector inside such a window is the one exception to rule 2: it is created, called and released directly on the ENCY main thread. → [UI patterns](ui-patterns.md), [Non-modal window](non-modal-window.md), [MTA threading](com-lifetime.md#mta-threading), [Inspector in your own window](../api/ui.md#embedding-the-inspector-in-your-own-window)
 11. Anything the user sees passes the checklist before you publish. → [Design rules](design-rules.md#9-checklist-before-you-publish)
-
-## Build and ship
-
-12. Dependencies go as files next to the library, never embedded (Costura.Fody, `Assembly.Load(byte[])`): from SDK 3.0.25 (dev builds: from 3.0.25-dev.1) and ENCY 3.6.1-dev.18 an assembly checks its own file when ENCY loads it, and an assembly without a file is refused. → [License check inside an assembly](../api/entry-points.md#license-check-inside-an-assembly)

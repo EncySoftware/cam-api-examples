@@ -28,12 +28,23 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 
 `ComWrapper.Invoke` / `InvokeAndWrap` do **not** create the context. The extension methods of
 `CAMIPC.DotnetHelper` (`ProjectHelper`, `TechnologistHelper`, `TechOperationHelper`, …) do:
-they build a fresh `TExecuteContext`, pass it, and throw on `rsError`, so the call site looks
-like CAMAPI — `projectCom.Id()`. Members without a helper are called raw as above.
+they build a default `TExecuteContext` and pass it, so the call site looks like CAMAPI —
+`projectCom.Id()`. Most of them throw on `rsError`. Some pass the context but do not check the
+status they get back:
 
-The `AsEnumerable()` walks of the operation and MCD node iterators do the same on every step:
-each move and each `Current` takes a fresh context, and an error throws in the middle of the
-`foreach`.
+- `TechOperationHelper`: `Id()`, `Calculated()`, `GetNeedDeleteChips()`, `ChannelIndex()`,
+  `InitMachineEvaluator(evalCom)`, `GetApproachRule()`, `GetReturnRule()`,
+  `GetApproachIsCustom()`, `GetReturnIsCustom()`, `ApplyApproachRuleAsCustom()`,
+  `ApplyReturnRuleAsCustom()`;
+- every method of `ApproachReturnRuleHelper` and `ApproachReturnCommandHelper`;
+- every method of `UserParameterHelper`, and `Count()`, `FindByName()`, `IndexOf()`, `Delete()`
+  of `UserParametersListHelper`.
+
+Where an error of such a call matters, call the member raw and check `ResultStatus`. Members
+without a helper are called raw as above.
+
+The `AsEnumerable()` walks of the operation and MCD node iterators (`TechOperationIteratorHelper`,
+`McdNodeIteratorHelper`) pass a context on every step and do not check its status either.
 
 ---
 
@@ -55,7 +66,6 @@ each move and each `Current` takes a fresh context, and an error throws in the m
 | `ICamApiMcdTree` / `ICamApiMcdNode` / `ICamApiMcdNodeIterator` | `ICamIpcMcdTree` / `ICamIpcMcdNode` / `ICamIpcMcdNodeIterator` |
 | `ICamApiUserParametersList` / `ICamApiUserParameter` | `ICamIpcUserParametersList` / `ICamIpcUserParameter` |
 | `ICamApiRedundantAxesOptimizer` | `ICamIpcRedundantAxesOptimizer` |
-| `ICamApiGeomCLData` | `ICamIpcGeomCLData` |
 | `ICamApiPart` | `ICamIpcPart` |
 | `ICamApiSetupStage` | `ICamIpcSetupStage` |
 | `ICamApiPartStage` | `ICamIpcPartStage` |
@@ -510,8 +520,9 @@ an existing name), `Delete(name, ctx)` (false if absent). `ICamIpcUserParameter`
 `GetName(ctx)`, `GetValue(ctx)`/`SetValue(value, ctx)`, `GetComment(ctx)`/`SetComment(value, ctx)`.
 Helpers: `opCom.GetUserParameters()`; list `Count()`, `GetItem(i)`, `FindByName(name)` (a null
 wrapper if absent), `IndexOf(name)`, `Add(name, value, comment = "")`, `Delete(name)`; parameter
-`Name()`, `Value()`, `SetValue(v)`, `Comment()`, `SetComment(v)`. All of them throw on an error; a
-missing name is not one.
+`Name()`, `Value()`, `SetValue(v)`, `Comment()`, `SetComment(v)`. Of these only `GetItem` and
+`Add` throw on an error; the others do not check the status (see
+[Key difference: TExecuteContext](#key-difference-texecutecontext)). A missing name is not an error.
 
 ### Redundant axes optimizer — ICamIpcRedundantAxesOptimizer
 
@@ -522,14 +533,12 @@ data): the settings (`Resolution`, `Step`, `StepFromToolDiameter`, `CheckCollisi
 `CheckWorkpiece`, `CheckPart`, `CheckJointLinks`, `SafeDistanceX`, `SafeDistanceY`) and
 `AxisCount`, `CurrentAxis`, `HasMap`, `GraphPointCount` are properties without `ctx`;
 `GetAxisName(i, ctx)`, `SelectAxis(i, ctx)`, `BuildMap(ctx)`, `BuildGraph(ctx)`,
-`UpdateToolpath(ctx)`, `GetMapInfo(ctx)`, `GetMapRow(row, ctx)`, `GetMapZone(row, zone, ctx)`,
-`GetGraphPoint(i, ctx)`, `GetGeomCLData(ctx)`, `SetMachineStateAtLength(evaluator, L, ctx)`,
-`SetMachineStateAtMapPoint(evaluator, L, axisValue, turns, ctx)` and
-`GetMapRange(out axisMin, out axisMax, ctx)` take `ctx` where CAMAPI has `out ResultStatus`, and
-return the value directly. The records and enums are the CAMAPI ones from `CAMAPI.TechOperation`:
+`UpdateToolpath(ctx)`, `GetMapInfo(ctx)`, `GetMapRow(row, ctx)`, `GetMapZone(row, zone, ctx)` and
+`GetGraphPoint(i, ctx)` take `ctx` where CAMAPI has `out ResultStatus`, and return the value
+directly. The records and enums are the CAMAPI ones from `CAMAPI.TechOperation`:
 `TCamApiRedundantAxesMapInfo`, `TCamApiRedundantAxesMapRow`, `TCamApiRedundantAxesMapZone`,
-`TCamApiRedundantAxesGraphPoint`, `TCamApiRedundantAxesZoneKind`, `TCamApiRedundantAxesTurns`
-(`ratToolpath`, `ratEvaluator`).
+`TCamApiRedundantAxesGraphPoint`, `TCamApiRedundantAxesZoneKind`. The settings start as the
+operation keeps them for the current axis and are written into it by `BuildMap` and `BuildGraph`.
 
 What differs over IPC:
 
@@ -537,13 +546,6 @@ What differs over IPC:
   them as of the last `GetMapRow` of that row, without another request.
 - After the project has changed the object no longer works: its methods fail and its properties
   throw — take it from the operation again. `CurrentAxis` is -1 when the operation is deleted.
-- `GetGeomCLData` returns `ICamIpcGeomCLData` (below) instead of `ICamApiGeomCLData`, and the
-  evaluator of `SetMachineStateAt…` is an `ICamIpcMachineEvaluator`.
-- `SetMachineStateAtLength` and `SetMachineStateAtMapPoint` return the state and report a failure
-  in `ctx` at the same time. They fail when the operation has no toolpath or `L` is out of
-  `0..FullLength`; `SetMachineStateAtMapPoint` also when the axis has no map, and with an axis value
-  out of `GetMapRange` it fails **and** returns `rzkOutOfLimits`. The `Try…` helpers keep both
-  results; the other helpers throw on the error.
 
 | Helper (`RedundantAxesOptimizerHelper`) | Description |
 |---|---|
@@ -553,71 +555,8 @@ What differs over IPC:
 | `GetCheckCollisions()` / `SetCheckCollisions(v)`, `GetCheckWorkpiece()` / `SetCheckWorkpiece(v)`, `GetCheckPart()` / `SetCheckPart(v)`, `GetCheckJointLinks()` / `SetCheckJointLinks(v)` | Checks made when building the map |
 | `GetSafeDistanceX()` / `SetSafeDistanceX(v)`, `GetSafeDistanceY()` / `SetSafeDistanceY(v)` | Safe distance of the graph: X in mm along the toolpath, Y in percent of the axis range of the map, up to 33.3 |
 | `BuildMap()`, `HasMap()`, `BuildGraph()`, `UpdateToolpath()` | The window buttons and the map check |
-| `GetMapInfo()`, `GetMapRow(row)`, `GetMapZone(row, zone)` | The map of the current axis |
-| `GetMapRange()` → `(double AxisMin, double AxisMax)` | Full range of the map axis; the rows of a cyclic map repeat every 360 degrees within it. Throws when the axis has no map |
+| `GetMapInfo()`, `GetMapRow(row)`, `GetMapZone(row, zone)` | The map of the current axis; throw when the axis has no map, an index is out of range or the row is not built |
 | `GetGraphPointCount()`, `GetGraphPoint(index)` | The graph of the current axis; the count is 0 when it has no graph or the operation is deleted |
-| `GetGeomCLData()` → `ComWrapper<ICamIpcGeomCLData>` | Geometric CLData the map is built on; throws when the operation has no toolpath |
-| `SetMachineStateAtLength(evaluatorCom, length)` → `TCamApiRedundantAxesZoneKind` | Machine pose at the length along the graphs; throws on an error |
-| `TrySetMachineStateAtLength(evaluatorCom, length, out TResultStatus status)` | The same; the error goes to `status` |
-| `SetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns)` → `TCamApiRedundantAxesZoneKind` | Machine pose at a point of the map of the current axis: `axisValue` is the full value of the axis with its turn, as in `GetGraphPoint`; throws on an error |
-| `TrySetMachineStateAtMapPoint(evaluatorCom, length, axisValue, turns, out TResultStatus status)` | The same; the error goes to `status` — an axis value out of the map range gives the error and `rzkOutOfLimits` |
-
-#### Machine pose along the map — ICamIpcGeomCLData and the evaluator
-
-`ICamIpcGeomCLData` is the geometric CLData the map is built on: the toolpath of the operation
-before it is turned into machine moves. Lengths run in mm from the start of the toolpath, poses are
-in the global coordinate system. It is a snapshot taken at the call: after the operation is
-recalculated, get it again. Its members take no `ctx`, as in `ICamApiGeomCLData`, plus
-`GetInstanceId()`:
-
-| Member | Helper (`GeomCLDataHelper`) | Description |
-|---|---|---|
-| `FullLength` (R) | `GetFullLength()` | Length of the toolpath, mm |
-| `GetPose(L)` → `TST3DMatrix` | `GetPose(length)` | Tool pose at the length: the origin is the tool tip, Z is the tool axis, X is the lead direction of a 6-axis toolpath or the tangent otherwise. A length out of `0..FullLength` is taken at the nearest end |
-| `FindNearestLength(point, direction, out distance)` → `double` | `FindNearestLength(point, direction)` → `(double Length, double Distance)` | Length of the toolpath point nearest to `point` and the distance to it, mm. When the toolpath passes the point more than once, the pass whose direction of motion is closest to `direction` is taken; with a zero `direction`, the first pass |
-
-`SetMachineStateAt…` put the caller's own evaluator into the full machine pose — the tool pose of
-the geometric CLData and the axes of the graphs, as the map window shows the machine under the
-cursor. Make it with `projectCom.Machine().CreateEvaluator()` and seed it with
-`opCom.InitMachineEvaluator(evaluatorCom)`
-([`tools-machine.md`](tools-machine.md#icamipcmachineevaluator)); axis values written into it with
-`SetAxisValue` are overwritten, read the axes with `AxisValue(index)`. Collisions and the normal
-deviation are not checked: `rzkNone` does not mean the map has no zone there. What each returned
-state means for the axes and how `ratToolpath` / `ratEvaluator` choose the turns of the robot
-joints is on the
-[CAMAPI page](../api/project.md#machine-pose-at-a-length-or-a-map-point).
-
-```csharp
-using CAMAPI.ResultStatus;     // TResultStatus, TResultStatusCode
-using CAMAPI.TechOperation;    // TCamApiRedundantAxesZoneKind, TCamApiRedundantAxesTurns
-using STTypes;                 // TST3DMatrix
-
-using var optimizerCom = opCom.GetRedundantAxesOptimizer();
-using var geomCLDataCom = optimizerCom.GetGeomCLData();
-double fullLength = geomCLDataCom.GetFullLength();
-
-using var machineCom = projectCom.Machine();
-using var evaluatorCom = machineCom.CreateEvaluator();
-opCom.InitMachineEvaluator(evaluatorCom);
-
-double length = fullLength / 2;
-TST3DMatrix toolPose = geomCLDataCom.GetPose(length);        // tool tip and tool axis at the length
-
-// The pose along the graphs; throws when the length is out of 0..FullLength
-TCamApiRedundantAxesZoneKind state = optimizerCom.SetMachineStateAtLength(evaluatorCom, length);
-if (state != TCamApiRedundantAxesZoneKind.rzkOutOfReach)    // otherwise the axes are not set
-    Console.WriteLine($"{state}: axis 0 = {evaluatorCom.AxisValue(0)}");
-
-// A point of the map of the current axis
-if (optimizerCom.HasMap())
-{
-    var (axisMin, axisMax) = optimizerCom.GetMapRange();
-    var kind = optimizerCom.TrySetMachineStateAtMapPoint(evaluatorCom, length, (axisMin + axisMax) / 2,
-        TCamApiRedundantAxesTurns.ratToolpath, out TResultStatus status);
-    if (status.Code == TResultStatusCode.rsError)
-        Console.WriteLine($"{status.Description} ({kind})");  // out of the map range: rzkOutOfLimits
-}
-```
 
 ### G-code based operations — ICamIpcTechOperationWithGCode
 

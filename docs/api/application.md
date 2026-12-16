@@ -15,20 +15,19 @@ This document covers the in-process (same-DLL) Application API used by extension
 4. [Plugin hotkeys — global keyboard shortcuts](#plugin-hotkeys)
 5. [Themes — the palette, the theme list, switching the theme](#themes)
 6. [Mouse navigation presets — the buttons that rotate, move and zoom the view](#mouse-navigation-presets)
-7. [Recent projects — the projects the Open menu lists](#recent-projects)
-8. [ICamApiNotificationManager — notifications](#icamapinotificationmanager)
-9. [ICamApiUserAccount / ICamApiLicenseInfo — account and license](#icamapiuseraccount--icamapilicenseinfo)
-10. [ICamApiSmartHintManager — hints for the parameters of an extension](#icamapismarthintmanager)
-11. [ICamApiPaths / ICamApiConstants — system paths and constants](#icamapipaths--icamapiconstants)
-12. [ICamApiUtilityManager — utilities](#icamapiutilitymanager)
-13. [TResultStatus / TResultStatusCode — error handling](#tresultstatus--tresultstatuscode)
-14. [ICamApiEventHandler — event registration pattern](#icamapieventhandler)
-15. [IListString, IListInteger, IDictionaryStringString — collections](#iliststring-ilistinteger-idictionarystringstring)
-16. [ICAMAPIFilesInStreamStorage — file-in-stream storage](#icamapifilesinstreamstorage)
-17. [TLogEventType / LogItem — logging](#tlogeventtype--logitem)
-18. [ICamApiMacroManager](#icamapimacromanager)
-19. [IExtensionManager — getting the extension manager](#iextensionmanager)
-20. [Complete example: Utility entry point](#complete-example-utility-entry-point)
+7. [ICamApiNotificationManager — notifications](#icamapinotificationmanager)
+8. [ICamApiUserAccount / ICamApiLicenseInfo — account and license](#icamapiuseraccount--icamapilicenseinfo)
+9. [ICamApiSmartHintManager — hints for the parameters of an extension](#icamapismarthintmanager)
+10. [ICamApiPaths / ICamApiConstants — system paths and constants](#icamapipaths--icamapiconstants)
+11. [ICamApiUtilityManager — utilities](#icamapiutilitymanager)
+12. [TResultStatus / TResultStatusCode — error handling](#tresultstatus--tresultstatuscode)
+13. [ICamApiEventHandler — event registration pattern](#icamapieventhandler)
+14. [IListString, IListInteger, IDictionaryStringString — collections](#iliststring-ilistinteger-idictionarystringstring)
+15. [ICAMAPIFilesInStreamStorage — file-in-stream storage](#icamapifilesinstreamstorage)
+16. [TLogEventType / LogItem — logging](#tlogeventtype--logitem)
+17. [ICamApiMacroManager](#icamapimacromanager)
+18. [IExtensionManager — getting the extension manager](#iextensionmanager)
+19. [Complete example: Utility entry point](#complete-example-utility-entry-point)
 
 ---
 
@@ -92,12 +91,11 @@ contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 | `AskCamAgent(message, interruptOnError, timeoutMs, out ret) → string` | Sends a free-text instruction to the paired CAM Agent and **blocks** until it finishes, returning the agent's answer — see [below](#askcamagent) |
 | `GetThemes(out ResultStatus) → ICamApiThemeList*` | Themes the user can choose in the settings — see [Themes](#themes) |
 | `SetTheme(ThemeIndex, out ResultStatus)` | Switches the theme the way the settings do — see [Themes](#themes) |
-| `GetNotificationManager(out ResultStatus) → ICamApiNotificationManager*` | Notifications under the bell — see [below](#icamapinotificationmanager) |
+| `GetNotificationManager(out ResultStatus) → ICamApiNotificationManager*` | Notifications under the bell and the way to show one — see [below](#icamapinotificationmanager). One object for the application. `rsError` and `null` when ENCY fails to give the manager |
 | `GetNewProjectUnits(out ResultStatus) → TSTSystemUnits` | System of units new projects are created in, the one the settings show |
 | `SetNewProjectUnits(Units, out ResultStatus)` | Chooses the units of new projects the way the settings do — see [Units of new projects](#units-of-new-projects) |
-| `GetMachineKitManager(out ResultStatus) → ICamApiMachineKitManager*` | Opens and creates standalone `.mKit` file sessions — see [machine-kit.md](machine-kit.md) |
+| `GetMachineKitManager(out ResultStatus) → ICamApiMachineKitManager*` | Opens and creates standalone `.mKit` file sessions without changing the registered libraries or the project — see [machine-kit.md](machine-kit.md). Call the manager and its file sessions on the application thread. `rsError` and `null` when ENCY fails to give the manager |
 | `GetMouseNavigationPresetManager(out ResultStatus) → ICamApiMouseNavigationPresetManager*` | Mouse navigation presets of the view and the active one — see [Mouse navigation presets](#mouse-navigation-presets). `rsError` and `null` when the application has no main window |
-| `GetRecentProjectManager(out ResultStatus) → ICamApiRecentProjectManager*` | Recent projects as the Open menu lists them — see [Recent projects](#recent-projects). One object for the application. `rsError` and `null` when ENCY fails to give the manager |
 | `GetPrime(out ResultStatus) → IUnknown*` | The prime window that holds the tab of this application — see [GetPrime](#getprime) |
 | `GetScadUi(out ResultStatus) → IScadApiUi*` | SCAD UI services for the application. Each call resolves the active project; drawing IDs must be reacquired after reload. Call synchronously on the application main thread |
 
@@ -135,7 +133,7 @@ origin already present in the project replaces that tool instead of being added 
 
 | Parameter | Meaning |
 |---|---|
-| `ExtensionTypeId` | (PLM) Identifier of the PLM extension that defines the PLM system. Required. The available extension types can be enumerated through `IPLMConnectionsManager` |
+| `ExtensionTypeId` | (PLM) Identifier of the PLM extension that defines the PLM system. Required |
 | `ItemIds` | (PLM) Identifiers of the tool assembly items in the PLM system; at least one. Repeated identifiers are imported once and reported in the log. The batch is downloaded in one session; the place of a replaced tool in the machine (identifier, number, magazine) is kept |
 | `ConnectionId` | (PLM) Optional. A specific PLM connection, as returned by `IPLMManager.FindFirstConnectionByExtensionType` or `IPLMManager.GetConnectionsByExtensionType`. Empty — the only connection of the extension type; when several connections of that type are configured, an empty value results in an error listing them |
 | `FileNames` | (File) Paths to the `.sc12tool` exchange files; at least one |
@@ -219,7 +217,7 @@ The `ApplicationHelper` static class (namespace `CAMAPI.DotnetHelper`) provides 
 | `MachiningToolsManager()`, `MachinesLibrary()`, `PLMManager()`, `AttributesManager()`, `MacroManager()`, `UserTechOperationList()`, `Paths()`, `Constants()`, `MaterialRegistry()`, `UserAccount()`, `LicenseInfo()` | the properties of the same names |
 | `Theme()`, `HotkeyManager()` | `Theme`, `HotkeyManager`; return `null` in headless / kernel-only builds |
 | `LastActionIdleSeconds()`, `IsFirstRun()`, `PreviousVersion()`, `Version()` | the properties of the same names |
-| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()`, `GetRecentProjectManager()` | the methods of the same names |
+| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()` | the methods of the same names |
 | `OpenProject(fileName, addToReOpen)`, `SaveCurrentProject(fileName)`, `ExportCurrentProject(targetFileName, overwrite)`, `CreateNewProject()`, `OpenProjectFromPLM(plmItemId, connectionId)`, `SetActiveProjectMachine(machineInfoCom)` | the methods of the same names |
 | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "")`, `ImportToolsFromFile(fileNames, operationID = "")` | return `IReadOnlyList<string>` |
 | `SetTheme(themeIndex)`, `GetNewProjectUnits()`, `SetNewProjectUnits(units)`, `AskCamAgent(message, interruptOnError, timeoutMs = 0)` | the methods of the same names |
@@ -736,59 +734,6 @@ foreach (var presetCom in presetsCom.EnumeratePresets())
 
 ---
 
-## Recent projects
-
-The recent projects as the Open menu of ENCY lists them, the latest first. The manager is one object
-for the application: `appCom.GetRecentProjectManager()`, which throws (`rsError` from the raw call)
-when ENCY fails to give the manager. Helpers: `RecentProjectManagerHelper`,
-`RecentProjectListHelper`, `RecentProjectInfoHelper`. Over IPC the mirrors are described in
-[../ipc/application.md](../ipc/application.md#recent-projects).
-
-### ICamApiRecentProjectManager
-
-| Method | Helper | Description |
-|---|---|---|
-| `GetProjects(out ResultStatus) → ICamApiRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamApiApplication.OpenProject` with `AddToReOpen` puts the project it opens on top |
-
-### ICamApiRecentProjectList / ICamApiRecentProjectInfo
-
-| Interface | Member | Helper | Description |
-|---|---|---|---|
-| `ICamApiRecentProjectList` | `Count` | `Count()` | Number of projects |
-| | `Item[Index]` → `ICamApiRecentProjectInfo*` | `Item(index)` | Project by its index from 0, the latest first; `null` (an `IsNull` wrapper) for an index outside the list |
-| | — | `EnumerateProjects()` | Iterates the projects, the latest first; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
-| `ICamApiRecentProjectInfo` | `FileName` | `FileName()` | File the Open menu opens for the project, the value `ICamApiApplication.OpenProject` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
-| | `ProjectId` | `ProjectId()` | Identifier of the project, the same as `ICamApiProject.Id` ([project.md](project.md#icamapiproject)); empty when the list does not keep it |
-| | `Location` | `Location()` | Where the project lies — `TCamApiRecentProjectLocation` |
-| | `SourceFileName` | `SourceFileName()` | File the project comes from, as the Open menu shows it, the same as `ICamApiProject.FilePath` of the opened project: the file on the external source for `rplExternalSource`, the same as `FileName` otherwise |
-
-### TCamApiRecentProjectLocation
-
-| Value | Where the project lies |
-|---|---|
-| `rplLocal` (0) | A file on a disk of the computer |
-| `rplExternalSource` (1) | A file on an external source (network path, removable drive, cloud folder such as OneDrive or Dropbox): ENCY works with its copy in the temporary folder and saves it back to the source |
-| `rplCloud` (2) | A project of the cloud storage of ENCY: ENCY works with its copy in the temporary folder |
-
-```csharp
-using var recentCom = appCom.GetRecentProjectManager();   // throws on rsError
-string latestFile = "";
-using (var projectsCom = recentCom.GetProjects())          // a new snapshot each call, the latest first
-{
-    foreach (var projectCom in projectsCom.EnumerateProjects())
-        Console.WriteLine($"{projectCom.SourceFileName()} ({projectCom.Location()})");
-
-    using var latestCom = projectsCom.Item(0);             // IsNull when the list is empty
-    if (!latestCom.IsNull)
-        latestFile = latestCom.FileName();                 // FileName, not SourceFileName, is what OpenProject takes
-}
-
-if (latestFile != "")
-    appCom.OpenProject(latestFile, addToReOpen: true);    // puts the project on top of the list
-```
-
----
-
 ## ICamApiNotificationManager
 
 The notifications of ENCY as the list under the bell shows them: everything that came through the
@@ -799,7 +744,7 @@ application keeps its notifications too. One object for the application:
 
 | Method | Helper | Description |
 |---|---|---|
-| `GetList(out ResultStatus) → ICamApiNotificationList*` | `GetList()` | The notifications at the moment of the call, in the order of their keys. Every call takes a new snapshot |
+| `GetList(out ResultStatus) → ICamApiNotificationList*` | `GetList()` | The notifications at the moment of the call, in the order of their keys. Every call takes a new snapshot. `rsError` and `null` when the snapshot could not be made |
 | `GetByKey(Key, out ResultStatus) → ICamApiNotification*` | `GetByKey(key)` (throws) / `TryGetByKey(key, out status)` (returns `null`) | The notification with the key, as it is now. `rsError` when there is no such notification: the key is unknown, the user has cleared it, or it came again and has a new key |
 | `Add(EventType, Header, Body, Centered, out ResultStatus) → integer` | `Add(eventType, header, body, centered = false)` | Shows a notification and returns its key — see below |
 
@@ -963,7 +908,7 @@ takes the same three paths `LoadSmartHints` is given afterwards:
 |---|---|
 | `HintsFile` | File of the original language. Required; its folder has to exist. The name is free |
 | `ImagesFolder` | Folder with the pictures; the paths written into the file are relative to it. Has to exist when given. Empty when the hints have no pictures — passing a picture to `AddHint` is then an error |
-| `TranslationsFolder` | Folder the translations are written into, one file per language. Has to exist when given. Empty when the extension ships one language only — `AddTranslation` is then an error |
+| `TranslationsFolder` | Folder the translations are written into, one file per language. Has to exist when given. The names of these files play no role: `LoadSmartHints` scans the folder for `.smarthint` files and takes the one whose `$Language=` header matches the language of the application. Empty when the extension ships one language only — `AddTranslation` is then an error |
 | `LanguageId` | LCID of the original language, the value `ICamApiApplication.LanguageCode` returns. Required: a file that declares no language is not loaded by `LoadSmartHints` |
 | `Mode` | `TCamApiSmartHintBuildMode` — what to do with the hints the file already holds |
 | `ResultStatus` | `rsError` when a path is empty or missing, `LanguageId` is 0, or the existing file cannot be parsed or declares another language |
