@@ -1612,6 +1612,8 @@ string sourcePath = builderCom.Invoke(b =>
 builderCom.Invoke(b => b.Save(out _));              // compiles the runnable macro
 ```
 
+**Which operation a step works on.** A step without `OperationGuid` works on the operation that is current at that step when the macro runs. An `mctCreateOperation` step makes the operation it creates current, so the parameter steps registered after it change the created operation, not the one that was current before. If you give an `mctCreateOperation` step an `OperationGuid`, give the same `OperationGuid` to the steps that should work on that operation.
+
 **Alternative content source — capture the current project** instead of authoring commands by hand:
 
 ```csharp
@@ -1648,6 +1650,8 @@ for (int i = 0; i < fields.GetCount(); i++)
     bool   required = fields.GetRequired(i);
 }
 ```
+
+`mctSetOperationParam`, `mctSetOperationParams`, `mctSetOperationUserParam` and `mctDeleteOperationUserParam` list `OperationGuid` as an optional key (`GetRequired` is `false`): the operation the step works on — see *Which operation a step works on* above.
 
 **Variant (model-item) commands** — some commands accept different key sets depending on a *discriminator* field (e.g. `mctSetWorkpiecePrimitive`, whose keys depend on the item class). `GetFlatCommand` returns the common keys (including the discriminator key itself); pass a discriminator value to `GetClassItemCommand` for the variant-specific keys:
 
