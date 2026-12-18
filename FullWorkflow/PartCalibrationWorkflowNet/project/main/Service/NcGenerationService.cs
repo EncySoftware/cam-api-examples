@@ -45,7 +45,7 @@ internal static class NcGenerationService
             Check(s1);
 
             var tech = project.Technologist;
-            // Calculate toolpaths (this is the "расчёт"). Reset first and compute
+            // Calculate toolpaths (this is the "calculation"). Reset first and compute
             // links between operations, mirroring the original GenerateNc.
             tech.ResetAllOperationsToolpath();
             tech.CalculateAllOperationsToolpath(true, out var s2);
