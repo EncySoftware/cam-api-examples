@@ -6,7 +6,7 @@ The job assignment of a probing operation (measuring cycles) is a tree of probin
 
 > **IPC:** external processes use the mirror `ICamIpcModelFormerWithProbingItems` — see [ipc/nc-simulation.md](../ipc/nc-simulation.md).
 
-> **Raw access:** no probing member has a `ResultStatus` parameter. A helper `GetX()` / `SetX(v)` reads or writes the IDL property `X` (`GetActionsCount()` → `ActionsCount`, `SetCaption(v)` → `Caption`); every other helper calls the IDL method of the same name, except the enumerators `EnumerateProbingItems()` and `EnumerateCustomProbingActions()`, which exist only in the helpers.
+> **Raw access:** no probing member has a `ResultStatus` parameter. Where the IDL has a property `X`, the helpers `GetX()` / `SetX(v)` read and write it (`GetActionsCount()` → `ActionsCount`, `SetCaption(v)` → `Caption`, `GetXMLTypeName()` → `XMLTypeName`, `GetTemplateLibraryCount()` → `TemplateLibraryCount`). Every other helper calls the IDL method of the same name (`GetSelectedItem()`, `GetAction(i)`, `GetTemplateLibrary(i)`, `GetTemplate(i)`, `GetProp(i)`, `GetCycleVariantIsAngular(...)`, `Add…()`, `Set…GeometryItem(fullName)`), except the enumerators `EnumerateProbingItems()` and `EnumerateCustomProbingActions()`, which exist only in the helpers.
 
 ---
 
@@ -110,7 +110,14 @@ probingMfCom.Clear();
 
 `GetItems()` (no helper of its own; use `InvokeAndWrap(f => f.GetItems())`) returns a cursor-style iterator starting at the first root-level item. `ProbingModelItemIteratorHelper.AsEnumerable()` resets it and walks the tree depth-first like `EnumerateProbingItems()`, with the same disposal of the yielded wrappers, but it does not skip nil items: an empty tree yields one wrapper whose `.IsNull` is `true`.
 
-| Method | Description |
+The cursor methods have no helpers; call them through `Invoke` when you need the cursor itself (for example, to know the depth of an item):
+
+```csharp
+using var iteratorCom = probingMfCom.InvokeAndWrap(f => f.GetItems());
+bool hasChildren = iteratorCom.Invoke(it => it.MoveToChild());
+```
+
+| IDL method | Description |
 |---|---|
 | `Current()` | Item at the cursor, or nil if the tree is empty |
 | `MoveToSibling()` | Moves to the next sibling; `false` if there is none |
@@ -132,7 +139,7 @@ Creating a cycle from a template is the preferred way — it matches the user wo
 
 ## ICamApiProbingModelItem
 
-Base interface for every item in the probing tree (cycle, movement, group, etc.). Provides raw XML property access and type identification.
+Base interface for every item in the probing tree (cycle, movement, group, etc.). Provides raw XML property access and type identification. Helpers: `ProbingModelItemHelper`.
 
 | Helper / call | Description |
 |---|---|
@@ -216,7 +223,7 @@ Single-point surface probe. Helpers: `SurfaceProbingCycleHelper`.
 | `GetTargetVector()` / `SetTargetVector(v)` | Target vector (probe approach direction) |
 | `GetClearance()` / `SetClearance(v)` | Clearance distance |
 | `GetStock()` / `SetStock(v)` | Material allowance |
-| `SetFirstSideGeometryItem(fullName)` | Geometry item (a point from the model tree) for the measurement surface |
+| `SetFirstSideGeometryItem(fullName)` | Geometry item for the measurement surface |
 
 ### ICamApiBossProbingCycle / ICamApiHoleProbingCycle / ICamApiHoleProbingProtectedCycle
 
@@ -270,7 +277,7 @@ Two-point width measurement (web = external, groove = internal). XML types: `TWe
 
 ### ICamApiThreePointsWebProbingCycle (`TThreePointsWebProbingCycle`)
 
-Three-point web probe — the full two-point web set above plus a third touch point:
+Three-point web probe — the full two-point web set above (including `SetFirstSideGeometryItem` and `SetSecondSideGeometryItem`) plus a third touch point. Helpers: `WebGrooveProbingCycleHelper`.
 
 | Helper | Additional member |
 |---|---|
@@ -292,7 +299,7 @@ Rectangle probe: two geometry pairs (`Geom1`, `Geom2`), two touch points each. X
 | `GetGeom2TargetVector1()` / `SetGeom2TargetVector1(v)` | Geom2, first approach direction |
 | `GetGeom2TargetPoint2()` / `SetGeom2TargetPoint2(v)` | Geom2, second touch point |
 | `GetGeom2TargetVector2()` / `SetGeom2TargetVector2(v)` | Geom2, second approach direction |
-| `GetFeedDistance()` / `SetFeedDistance(v)` | Feed distance between touches |
+| `GetFeedDistance()` / `SetFeedDistance(v)` | Feed distance |
 | `GetAllDepth()` / `SetAllDepth(v)` | Probing depth for both geometry pairs |
 | `GetAllStock()` / `SetAllStock(v)` | Material allowance applied to all sides |
 | `SetGeom1FirstSideGeometryItem(fullName)` / `SetGeom1SecondSideGeometryItem(fullName)` | Geometry items for the Geom1 touch points |
@@ -590,6 +597,10 @@ Prefer the typed interfaces above where they cover a field — e.g. `ICamApiProb
 ## Complete Example
 
 ```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.ModelFormerTypes;
+using STTypes;
+
 // Get the model former for the active probing operation
 using var appCom  = ComWrapper.Create(context.CamApplication);
 using var projCom = appCom.GetActiveProject();

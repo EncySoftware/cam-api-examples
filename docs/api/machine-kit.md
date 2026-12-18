@@ -60,7 +60,7 @@ using var manager = applicationCom.GetMachineKitManager();   // ComWrapper<ICamA
 | `GetSupportedComponentTypes()` | `IReadOnlyList<TMachineKitComponentType>` | Component types `CreateComponent` accepts |
 | `GetSupportedConnectionTypes()` | `IReadOnlyList<TMachineKitConnectionType>` | Connection types `CreateConnection` accepts |
 
-> **Direct access (IDL):** `ICamApiApplication.GetMachineKitManager(out ResultStatus)`; `ICamApiMachineKitManager.CreateKit(FileName, out ResultStatus)`, `OpenKit(FileName, ReadOnly, out ResultStatus)`, `GetSupportedComponentTypes(out ResultStatus)` → `ICamApiMachineKitComponentTypes` (`Count`, `Get(Index, out ResultStatus)`), `GetSupportedConnectionTypes(out ResultStatus)` → `ICamApiMachineKitConnectionTypes`.
+> **Direct access (IDL):** `ICamApiApplication.GetMachineKitManager(out ResultStatus)` (`rsError` and `null` when ENCY fails to give the manager); `ICamApiMachineKitManager.CreateKit(FileName, out ResultStatus)`, `OpenKit(FileName, ReadOnly, out ResultStatus)`, `GetSupportedComponentTypes(out ResultStatus)` → `ICamApiMachineKitComponentTypes` (`Count`, `Get(Index, out ResultStatus)`), `GetSupportedConnectionTypes(out ResultStatus)` → `ICamApiMachineKitConnectionTypes` (the same members). Both lists are immutable snapshots; `Get` with an invalid index reports an error.
 
 ---
 
@@ -70,9 +70,9 @@ A component library registered in ENCY (the libraries of the library window, see
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `GetKit()` on `ComWrapper<ICamApiComponentLibrary>` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections. Read-only when the library is. Not available for the machine kit (`MachineKit()` of `ICamApiMachineTools`). Main thread of CAM only |
+| `GetKit()` on `ComWrapper<ICamApiComponentLibrary>` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections. Read-only when the library is. Not available for the machine kit (helper `MachineKit()` on `ComWrapper<ICamApiMachineTools>`, IDL `ICamApiMachineTools.GetMachineKit`). Main thread of CAM only |
 
-> **Direct access (IDL):** `ICamApiComponentLibrary.GetKit(out ResultStatus)` in `CAMAPI.ToolAssemblies`. A library comes from `ICamApiComponentsFramework.CreateLibrary` or from `Open()` of an entry of `ICamApiComponentLibraryManager` — see [tools-machine.md](tools-machine.md#icamapicomponentsframework--icamapicomponentlibrarymanager--icamapicomponentlibraryinfo).
+> **Direct access (IDL):** `ICamApiComponentLibrary.GetKit(out ResultStatus)` in `CAMAPI.ToolAssemblies`. A library comes from `ICamApiComponentsFramework.CreateLibrary(Path, out ResultStatus)` (the path must not exist) or from `ICamApiComponentLibraryInfo.Open(out ResultStatus)` of an entry of `ICamApiComponentLibraryManager` — see [tools-machine.md](tools-machine.md#icamapicomponentsframework--icamapicomponentlibrarymanager--icamapicomponentlibraryinfo).
 
 How it differs from a kit of its own:
 
@@ -91,7 +91,8 @@ using CAMAPI.ToolAssemblies;
 using var manager = applicationCom.GetMachineKitManager();
 using var frameworkCom = applicationCom.ComponentsFramework();
 
-// A new personal library, registered and enabled; an existing one comes from LibraryManager().Libraries()
+// A new personal library at a path that does not exist yet, registered and enabled;
+// an existing one comes from Open() of an entry of LibraryManager().Libraries()
 using var libraryCom = frameworkCom.CreateLibrary(libraryPath);
 using var kit = libraryCom.GetKit();
 
@@ -188,7 +189,7 @@ library.Close();
 - A connection takes only positive dimensions; the `Angle` of a cone connection is below 180 degrees.
 - The key list is a snapshot: read it again after `SetComponentOption` or `RecognizeGeometry`.
 - There is no descriptor API (captions, units, limits, defaults): discover keys with `GetParameters` and read the value back after `SetParameter`.
-- The tool-assembly API reads the same keys: `ICamApiToolComponent.GetParameters` / `GetParameter` (`CAMAPI.ToolAssemblies`) report components of registered libraries and of the machine kit of a project with the keys `ICamApiMachineKit.GetParameters` gives.
+- The tool-assembly API reads the same keys: `ICamApiToolComponent.GetParameters` / `GetParameter` (`CAMAPI.ToolAssemblies`; helpers `ComponentParameters()` / `ComponentParameter(key)` of `ToolAssembliesHelper`) report components of registered libraries and of the machine kit of a project with the keys `ICamApiMachineKit.GetParameters` gives ([tools-machine.md](tools-machine.md#tool-assemblies)).
 
 Keys used in the example:
 
@@ -261,7 +262,7 @@ kit.SetSocket(sleeve, kit.GetSockets(sleeve)[0], shank);
 
 ### Placement of the plug and sockets
 
-Where the plug and each socket sit on the component, as the Location and the origin of the connection in the kit window.
+Where the plug and each socket sit on the component, as the Location and the origin of the connection in the kit window. `TST3DMatrix` and `TST3DPoint` are in the `STTypes` namespace.
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -281,6 +282,8 @@ Each coordinate of an origin tells how the connection lies against the plug (or 
 A milling tool with a round shank has the origin (0.5, 0.5, 1): the plug on the axis, at the machine end of the shank.
 
 ```csharp
+using STTypes;
+
 var socket = kit.GetSockets(componentId)[0];
 var matrix = kit.GetSocketMatrix(componentId, socket);
 matrix.vT.Z += 5;                                    // 5 mm further along Z of the component
@@ -337,7 +340,7 @@ else
 | `SetComponentModel(componentId, fileName)` | `void` | Replace the model. ID, name, parameters, connections and model matrix stay; recognition does not run |
 | `TrySetComponentModel(componentId, fileName, out status)` | `bool` | The same without throwing |
 | `GetComponentModel(componentId)` | `string` | ID of the model resource, or `""` |
-| `GetModelParts(componentId)` | `IReadOnlyList<string>` | Paths of the bodies of the current model. Read again after `SetComponentModel` |
+| `GetModelParts(componentId)` | `IReadOnlyList<string>` | Paths of the bodies of the current model. A path is stable within the current model, not across replacements: read again after `SetComponentModel` |
 | `GetModelPartRole(componentId, partPath)` | `TMachineKitModelPartRole` | Role of a body |
 | `SetModelPartRole(componentId, partPath, role)` | `void` | Change the role of a whole body. Other components sharing the model are not affected |
 | `GetModelBodyCount(componentId)` | `int` | Number of non-empty bodies of the model; loads the model |
@@ -364,18 +367,18 @@ The numeric values are fixed; new values are only appended.
 
 ### TMachineKitComponentType
 
-| Value | Names |
+| Values | Names (value) |
 |---|---|
-| 0 | `mkctNone` — no cutting or insert part: `GetToolSubtype` of a component that is not a tool |
-| 1 | `mkctUnknown` — type not recognized |
-| 2–16 | `mkctEndMill`, `mkctSphericalMill`, `mkctTorusMill`, `mkctDoubleRadiusMill`, `mkctLimitedDoubleRadiusMill`, `mkctConicalMill`, `mkctLimitedConicalMill`, `mkctNegativeRadiusMill`, `mkctEngraver`, `mkctDrill`, `mkctReamer`, `mkctSpotDrill`, `mkctCenterDrill`, `mkctCountersink`, `mkctCounterbore` |
-| 17–31 | `mkctBoringBar`, `mkctTap`, `mkctSlotMill`, `mkctLollipopMill`, `mkctBarrelMill`, `mkctLensBarrelMill`, `mkctBackBoringBar`, `mkctFlatTipCountersink`, `mkctDovetailMill`, `mkctPilotCounterbore`, `mkctIndexableChamferMill`, `mkctProbe`, `mkctTwoAngleMill`, `mkctTaperBarrelMill`, `mkctSharpChamferMill` |
-| 32–37 | `mkctThreadMill`, `mkctRoundedChamferMill`, `mkctStageDrill`, `mkctRoundGrooveMill`, `mkctKnife`, `mkctSawBlade` |
-| 38–46 | `mkctJet`, `mkctTaperJet`, `mkctPlasmaJet`, `mkctLaserBeam`, `mkctFullConeSpray`, `mkctHollowConeSpray`, `mkctEllipticFlatFanSpray`, `mkctEllipticLinearFanSpray`, `mkctRectangularFlatFanSpray` |
-| 47–48 | `mkctSingleVacuumGripper`, `mkctEmptyGripper` |
-| 49–56 | `mkctExternalTurn`, `mkctBoringTurn`, `mkctExternalThreadingTurn`, `mkctInternalThreadingTurn`, `mkctExternalGroovingTurn`, `mkctInternalGroovingTurn`, `mkctFaceGroovingTurn`, `mkctProbingTurn` |
-| 57–60 | Inserts of a custom turning tool, returned by `GetToolSubtype` only: `mkctSingleEndInsert`, `mkctDoubleEndInsert`, `mkctRoundInsert`, `mkctTurnedDoubleEndInsert` |
-| 61–70 | Adapters and custom components: `mkctSleeve`, `mkctConeAdapter`, `mkctColletAdapter`, `mkctRotaryAdapter`, `mkctFlexAdapter`, `mkctUnknownAdapter`, `mkctCustomBlock`, `mkctCustomInsertAdapter`, `mkctCustomMillTool`, `mkctCustomTurnTool` |
+| 0 | `mkctNone` (0) — no cutting or insert part: `GetToolSubtype` of a component that is not a tool |
+| 1 | `mkctUnknown` (1) — type not recognized |
+| 2–16 | `mkctEndMill` (2), `mkctSphericalMill` (3), `mkctTorusMill` (4), `mkctDoubleRadiusMill` (5), `mkctLimitedDoubleRadiusMill` (6), `mkctConicalMill` (7), `mkctLimitedConicalMill` (8), `mkctNegativeRadiusMill` (9), `mkctEngraver` (10), `mkctDrill` (11), `mkctReamer` (12), `mkctSpotDrill` (13), `mkctCenterDrill` (14), `mkctCountersink` (15), `mkctCounterbore` (16) |
+| 17–31 | `mkctBoringBar` (17), `mkctTap` (18), `mkctSlotMill` (19), `mkctLollipopMill` (20), `mkctBarrelMill` (21), `mkctLensBarrelMill` (22), `mkctBackBoringBar` (23), `mkctFlatTipCountersink` (24), `mkctDovetailMill` (25), `mkctPilotCounterbore` (26), `mkctIndexableChamferMill` (27), `mkctProbe` (28), `mkctTwoAngleMill` (29), `mkctTaperBarrelMill` (30), `mkctSharpChamferMill` (31) |
+| 32–37 | `mkctThreadMill` (32), `mkctRoundedChamferMill` (33), `mkctStageDrill` (34), `mkctRoundGrooveMill` (35), `mkctKnife` (36), `mkctSawBlade` (37) |
+| 38–46 | `mkctJet` (38), `mkctTaperJet` (39), `mkctPlasmaJet` (40), `mkctLaserBeam` (41), `mkctFullConeSpray` (42), `mkctHollowConeSpray` (43), `mkctEllipticFlatFanSpray` (44), `mkctEllipticLinearFanSpray` (45), `mkctRectangularFlatFanSpray` (46) |
+| 47–48 | `mkctSingleVacuumGripper` (47), `mkctEmptyGripper` (48) |
+| 49–56 | `mkctExternalTurn` (49), `mkctBoringTurn` (50), `mkctExternalThreadingTurn` (51), `mkctInternalThreadingTurn` (52), `mkctExternalGroovingTurn` (53), `mkctInternalGroovingTurn` (54), `mkctFaceGroovingTurn` (55), `mkctProbingTurn` (56) |
+| 57–60 | Inserts of a custom turning tool, returned by `GetToolSubtype` only: `mkctSingleEndInsert` (57), `mkctDoubleEndInsert` (58), `mkctRoundInsert` (59), `mkctTurnedDoubleEndInsert` (60) |
+| 61–70 | Adapters and custom components: `mkctSleeve` (61), `mkctConeAdapter` (62), `mkctColletAdapter` (63), `mkctRotaryAdapter` (64), `mkctFlexAdapter` (65), `mkctUnknownAdapter` (66), `mkctCustomBlock` (67), `mkctCustomInsertAdapter` (68), `mkctCustomMillTool` (69), `mkctCustomTurnTool` (70) |
 
 `mkctNone`, `mkctUnknown` and the insert types are never accepted for creation. Ask `GetSupportedComponentTypes` for the creatable list instead of hard-coding it.
 
@@ -495,7 +498,7 @@ The extension calls it inside `IExtensionUtility.Run`, writes the message of an 
 - **Order of `SetParameter`.** A component checks every value against its current values at once; set the values others depend on first.
 - **Large kits are slow.** Opening and saving a kit of hundreds of MB takes tens of seconds.
 - **No library registration.** `CreateKit` and `Save` do not add the file to the library catalog or to the project; to use the file in ENCY, open it in the tool library. A library created with `ICamApiComponentsFramework.CreateLibrary` ([tools-machine.md](tools-machine.md#tool-assemblies)) is registered at once and is edited through `GetKit`.
-- **No kit for the machine kit.** `GetKit` is not available for the kit of the machine (`MachineKit()` of `ICamApiMachineTools`).
+- **No kit for the machine kit.** `GetKit` is not available for the kit of the machine (helper `MachineKit()` on `ComWrapper<ICamApiMachineTools>`, IDL `ICamApiMachineTools.GetMachineKit`).
 
 ---
 

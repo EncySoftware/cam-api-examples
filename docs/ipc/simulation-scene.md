@@ -19,7 +19,10 @@ generations, revisions, frames, coordinates and rules are the same; this documen
 | `ICamApiSimulationSceneFrame` | `ICamIpcSimulationSceneFrame` |
 | `ICamApiHandlerSimulationSceneChanged` | `ICamIpcHandlerSimulationSceneChanged` |
 | `ICamApiHandlerSimulationSceneFrame` | `ICamIpcHandlerSimulationSceneFrame` |
+| `ICamApiSimulationSceneStockCells` | — none: over IPC a stock block is read whole through its mesh |
 
+- **Not over IPC:** `ICamIpcSimulationSceneFrame` has no `Time`, and there are no stock cells
+  (`ClearedRevision`, `CopyChangedCells`, `CopyChangedTriangles`, `CopyChangedEdges`).
 - **Namespaces:** interfaces are in `CAMIPC.SimulationScene`; the enum `TCamApiSimulationSceneObjectKind` is
   shared with CAMAPI and stays in `CAMAPI.SimulationScene`. Import both. `ComWrapper` is in `CAMAPI.DotnetHelper`.
 - **Helper:** `CAMIPC.DotnetHelper.SimulationSceneHelper` has the methods of the CAMAPI helper with the same names
@@ -34,12 +37,15 @@ generations, revisions, frames, coordinates and rules are the same; this documen
 
 - **TExecuteContext:** `GetSceneObject`, `RegisterHandler` and `UnregisterHandler` take `[in, out] TExecuteContext*`;
   the helpers create the context and throw `Exception` on `rsError`. The properties take no context.
-- **GetInstanceId():** every interface adds `GetInstanceId(): string` for IPC routing; you do not call it. For an
-  object, its mesh and its polyline it is the `Id` of the scene object; for a frame it is made of the frame number.
+- **GetInstanceId():** every interface except the two handler interfaces adds `GetInstanceId(): string` for IPC
+  routing; you do not call it. For an object, its mesh and its polyline it is the `Id` of the scene object; for a
+  frame it is made of the frame number; for the scene it identifies the object in ENCY.
 - **Data as Base64:** no pointers cross the process boundary. The mesh, the polyline and the frame give their data
   as Base64 text of the same binary layout the CAMAPI copy methods write: `GetVertexData`, `GetNormalData`,
-  `GetTriangleData`, `GetPointData`, `GetRapidFlagData`, `GetNodeMatrixData`. The helpers `ReadVertices`,
-  `ReadTriangles`, `ReadPoints` and `ReadNodeMatrices` decode it into the same arrays as in CAMAPI.
+  `GetTriangleData`, `GetEdgeData`, `GetPointData`, `GetRapidFlagData`, `GetNodeMatrixData`. The helpers
+  `ReadVertices`, `ReadTriangles`, `ReadEdges`, `ReadPoints` and `ReadNodeMatrices` decode it into the same arrays
+  as in CAMAPI. The counts stay properties: `VertexCount`, `TriangleCount`, `EdgeCount` of the mesh, `PointCount`
+  and `FirstPoint` of the polyline.
 - **One call per object:** `GetSceneObject` brings the whole state and content of the object in one call;
   reading its properties and content afterwards does not go to ENCY. A frame comes whole in the event, too.
 
@@ -182,5 +188,6 @@ Here `_sceneCom` is a `ComWrapper<ICamIpcSimulationScene>`.
   projects is destroyed; fetch the scene from the project again and register again.
 - **A listener that stops answering** gets its handler unregistered; register it again.
 - **Each `GetSceneObject` is a round trip with the whole content as Base64.** Read again only the objects a frame
-  names with a new revision, and ask the toolpath trace only for its new points.
+  names with a new revision, and ask the toolpath trace only for its new points. A changed stock block comes whole:
+  there are no stock cells over IPC.
 - Unregister the handler and dispose the scene wrapper before you disconnect from ENCY.

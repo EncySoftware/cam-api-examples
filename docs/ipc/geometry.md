@@ -106,6 +106,8 @@ Some IPC members have no context and report a refusal by throwing — for exampl
 
 No IPC counterpart: `ICamApiImportedGeometryEntity`, `ICamApiFacesToTriangulatedFilesConverter`, the etalon interfaces, `ICAMAPIGeometryObjectsVO`, `ICamApiGeomPicker`, the node popup extension interfaces, and the point snapper (`ICamApiPointSnapper`, `ICamApiPoint3DList`). `ICamIpcGeometryModelForm` exists but has no members.
 
+Enumerations are not duplicated: the IPC interfaces use the CAMAPI types `TCAMAPIGeometryEntityType` (`EntityType`), `TCAMAPIGeomParamType` (node parameters), `TCamApiNestingQuality`, `TCamApiNestingRotation`, `TCamApiPmiTextRole` and `TCamApiPmiAssociationRole` directly. The only IPC-specific enumeration of this domain is `TCamIpcSurfaceKind`.
+
 The IPC helper set is smaller than the CAMAPI one: the sections below name the helpers that exist; everything else is called raw through `Invoke`.
 
 ---
@@ -157,6 +159,8 @@ Methods that are **identical** between CAMAPI and CAMIPC: `DeselectAll()`.
 Properties `RootNode` (R) and `ActiveNode` (RW) have the same semantics; helpers `ActiveNode()` and `SetActiveNode(nodeCom)` (throws if the node is not a folder) — `RootNode` has no IPC helper. `GetFaceListOfSelected` and `SaveToEtalonReceiver` are **not present** on `ICamIpcGeometryModel`.
 
 `AddScadDrawing` creates a SCAD drawing with one plane under `parent` (null means the model root) and returns its node; `AsScadModel(ctx)` of that node gives the SCAD model (`IScadIpcModel`). For a node that is not a SCAD drawing `AsScadModel` returns nil with a successful status; it reports an error when SCAD is not available.
+
+`AddCadGroup` names the new node as in CAMAPI: `name` becomes its `DisplayName` and is not checked against the siblings, while the `Name` used in full paths is generated as "Design" plus a number — find the group by the `Name` or `FullName` of the returned node ([`../api/geometry.md`](../api/geometry.md#3-icamapigeometrymodel--model-root)).
 
 ### Observing selection changes
 
@@ -270,7 +274,7 @@ Helpers: `FaceHelper.GetLoops()`, `LoopHelper.GetCoEdges()`, `CoEdgeIteratorHelp
 Mirrors the CAMAPI additions in [`../api/geometry.md`](../api/geometry.md#analytic-surface-recognition):
 
 - `ICamIpcFace` has `SurfaceKind` (`TCamIpcSurfaceKind`: `skIpcOther`, `skIpcPlanar`, `skIpcCylindrical`, `skIpcConical`, `skIpcSpherical`, `skIpcToroidal`), `GetMinCurvatureRadius(tol)`, `GetMaxCurvatureRadius(tol)`, `GetPlane`, `GetCylinder`, `GetCone`, `GetSphere`, `GetTorus` — same out-parameters and boolean returns as CAMAPI. Helpers of the same names in `FaceHelper`, plus `Surface()` and `SurfaceKind()`.
-- `ICamIpcFace.CreateEvaluator()` → `ICamIpcFaceEvaluator` (`FindNearestPoint(point, tol, out uv)`, `GetNormalAt(uv)`), as `ICamApiFaceEvaluator` ([`../api/geometry.md`](../api/geometry.md#nearest-point-and-normal--icamapifaceevaluator)). Helpers: `faceCom.CreateEvaluator()` (null wrapper for a face whose geometry cannot be copied), `evaluatorCom.FindNearestPoint(point, tol)` → `(Found, UV)`, `evaluatorCom.GetNormalAt(uv)`.
+- `ICamIpcFace.CreateEvaluator()` → `ICamIpcFaceEvaluator` (`FindNearestPoint(point, tol, out uv)`, `GetNormalAt(uv)`), as `ICamApiFaceEvaluator` ([`../api/geometry.md`](../api/geometry.md#nearest-point-and-normal--icamapifaceevaluator)). The evaluator holds its own copy of the face geometry, taken at creation: later changes of the face are not seen, and it stays usable after the face is gone. Helpers: `faceCom.CreateEvaluator()` (null wrapper for a face whose geometry cannot be copied), `evaluatorCom.FindNearestPoint(point, tol)` → `(Found, UV)`, `evaluatorCom.GetNormalAt(uv)`.
 - `ICamIpcCoEdge` has `Edge` → `ICamIpcEdge` (`StartPoint`, `EndPoint`, `Length`). `Length` is the straight-line distance between the end points, not the length of the curve.
 
 ### Edge adjacency — ICamIpcEdgeAnalyzer
@@ -412,7 +416,7 @@ Obtained from the project: `projectCom.GeomImporter()` (raw `GetGeomImporter(ref
 
 Helpers: `ImportFileAsNode(path, targetFolder, showDialog)`, `ImportDxfAsDrawing(dxfPath, targetFolderCom = null)`.
 
-Example: [`../../ApplicationNet/GeometryImporter/project/main/MainWindow.xaml.cs`](../../ApplicationNet/GeometryImporter/project/main/MainWindow.xaml.cs).
+Example: [`../../ApplicationNet/GeometryImporter/project/main/MainWindow.xaml.cs`](../../ApplicationNet/GeometryImporter/project/main/MainWindow.xaml.cs) (it still calls the deprecated `ImportFile`).
 
 ---
 
@@ -505,7 +509,8 @@ IPC mirror of `ICamApiNesting` ([`../api/geometry.md §20`](../api/geometry.md#2
 and the nodes under it; the new nesting node goes inside the source node; nothing is run yet),
 then take it with `ICamIpcGeometryTreeNode.AsNesting(ctx)` (nil for a node that is not a
 nesting). A contour the nesting cannot read is skipped without an error, with a note in the
-context description; `GetIgnoredContour` lists such contours.
+context description; `GetIgnoredContour` lists such contours. While the nesting window is open,
+every change and run is an error.
 
 | Members | Description |
 |---|---|

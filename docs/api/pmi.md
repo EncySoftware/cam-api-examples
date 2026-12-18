@@ -228,7 +228,7 @@ What the words of a dimension, a leader or a note say about a feature, parsed: `
 
 ### ICamApiPmiValue
 
-A value as written on a drawing: the nominal and its tolerance. It comes from `ICamApiPmiCallout.GetValue`, `ICamApiPmiThreadDesignation.Length` and `ICamApiPmiDimension.Value`. `Nominal` and the deviations are as written — in `Units` when a unit is written, otherwise in the units of the drawing text, an angle in degrees; the same numbers in project units are the `…InProjectUnits` members.
+A value as written on a drawing: the nominal and its tolerance. It comes from `ICamApiPmiCallout.GetValue`, `ICamApiPmiThreadDesignation.Length` and `ICamApiPmiDimension.Value` (helpers `GetValue(which)`, `GetLength()` and `GetValue()`). `Nominal` and the deviations are as written — in `Units` when a unit is written, otherwise in the units of the drawing text, an angle in degrees; the same numbers in project units are the `…InProjectUnits` members.
 
 | Helper method | Returns | Description |
 |---|---|---|
@@ -632,6 +632,7 @@ Call it inside `IExtensionUtility.Run` and turn any exception into `rsError` ([e
 
 - The properties and `ICamApiPmiCallout.GetValue` carry no status.
 - `GetCurve`, `GetText`, `GetAssociations` and `GetAssociation` return `TResultStatus`; their helpers throw `Exception` with the ENCY message when ENCY returns `rsError`. Keep indexes in `0..Count-1`.
+- A helper called on a null wrapper throws (`Wrapping COM object is null`): check `.IsNull` after every `As…` cast and after `GetValue`, `GetLength` and `GetScrewThread` before reading the result.
 - Never let an exception cross back into ENCY ([error-handling.md](../general/error-handling.md)).
 
 ---

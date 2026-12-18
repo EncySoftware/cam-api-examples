@@ -130,7 +130,7 @@ All list helpers return a `ComWrapper<ICamApiFeatureList>` (dispose it with `usi
 | `finderCom.GetAllFeatures(includeDeleted = false)` | Features across **all setups** of the model |
 | `finderCom.GetSelectedFeatures()` | Only the features currently selected in the UI |
 | `finderCom.GetFeatureById(id)` | One feature by its unique id; the helper is declared as returning `ComWrapper<ICamApiFeature>?`. When there is no such feature the wrapper is empty — check `IsNull` |
-| `finderCom.GetFeaturesForNode(nodeName, useRefMatrix = false, refMatrix = default)` | Recognize features for one geometry tree node, addressed by its full name (`ICAMAPIGeometryTreeNode.FullName`); `useRefMatrix = true` applies `refMatrix` (`TST3DMatrix`) to disambiguate the orientation |
+| `finderCom.GetFeaturesForNode(nodeName, useRefMatrix = false, refMatrix = default)` | Recognize features for one geometry tree node, addressed by its full name (`ICAMAPIGeometryTreeNode.FullName`, helper `nodeCom.FullName()`); `useRefMatrix = true` applies `refMatrix` (`TST3DMatrix`) to disambiguate the orientation |
 | `finderCom.GetFeaturesForSelected()` | Recognize candidate features over every selected geometry tree node, deduplicated; an empty list when nothing is selected |
 | `finderCom.GetFeaturesByType(featureType)` | **All** features of one `TCamApiFeatureType` across the whole model — see below |
 
@@ -229,7 +229,7 @@ Every feature exposes the same base measurements. Helper class: `FeatureHelper`.
 
 | Member (helper) | Type | Description |
 |---|---|---|
-| `Id()` | `string` | Unique identifier (stable within a recognition run) |
+| `Id()` | `string` | Unique identifier of the feature; `GetFeatureById` takes it |
 | `Caption()` | `string` | Human-readable caption |
 | `FeatureType()` | `TCamApiFeatureType` | Discriminator — see §10 |
 | `Status()` | `TCamApiFeatureStatus` | Job / due / ready / deleted — see §10 |
@@ -242,7 +242,7 @@ Every feature exposes the same base measurements. Helper class: `FeatureHelper`.
 | `SubFeatureCount()` | `int` | Number of sub-features |
 | `GetSubFeature(i)` | `ComWrapper<ICamApiFeature>` | Sub-feature at index `0..SubFeatureCount-1` |
 | `BaseEntityCount()` | `int` | Number of base geometry entities |
-| `BaseEntityName(i)` | `string` | Name (or RefID) of base entity `i` |
+| `BaseEntityName(i)` | `string` | Name of base entity `i` (`0..BaseEntityCount-1`), or its RefID when it has no name. For a geometry tree node it is the node identifier, not the text the geometry tree shows |
 | `BaseEntityNames()` | `IReadOnlyList<string>` | All base entity names |
 
 ### Reading base entities and sub-features

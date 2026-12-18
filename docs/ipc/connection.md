@@ -226,7 +226,7 @@ if (executeContext.ResultStatus.Code == TResultStatusCode.rsError)
 
 `Timeout` limits the whole call, in milliseconds. `0` (the default) and negative values other than `-1` mean no limit; `-1` queues the command and answers at once ([below](#asynchronous-calls-and-iasyncresult)). A call that timed out may still run in ENCY.
 
-The helpers pass a fresh default context, except those that set it up for a worker thread or an asynchronous send ([below](#asynchronous-calls-and-iasyncresult)). When a call needs other settings (a longer timeout, an asynchronous send), make the raw call inside `Invoke` as above.
+The helpers pass a fresh default context, except those that set it up for a worker thread or an asynchronous send ([below](#asynchronous-calls-and-iasyncresult)). Some helpers take a deadline of their own, a `timeoutMs` parameter, and put it into `ExecuteSettings.Timeout`: `0` means no limit, and a negative value throws `ArgumentOutOfRangeException`, since `-1` would send the call asynchronously. When a call needs other settings (a longer timeout, an asynchronous send), make the raw call inside `Invoke` as above.
 
 ---
 

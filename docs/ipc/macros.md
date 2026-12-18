@@ -14,6 +14,10 @@ application.MacroManager → GetMacroBuilder → builder     // ICamIpcMacroMana
 builder.GetCommandsManager → commands                    // ICamIpcMacroCommandsManager
 ```
 
+In CAMAPI the commands manager is the builder itself, reached by a cast; over IPC it has its own
+call, `GetCommandsManager`. Every object of `CAMIPC.Macros` also has `GetInstanceId()` (no
+context), its identifier in IPC messages.
+
 ## Lifecycle
 
 1. **Start the recording**
@@ -31,6 +35,11 @@ builder.GetCommandsManager → commands                    // ICamIpcMacroComman
    ...
    commands.RegisterCommand(data)
    ```
+   `data` is an `ICamIpcMacroCommandData`. Unlike CAMAPI, there is no separate builder interface:
+   the same object has the setters (`SetStr`, `SetInt`, `SetFloat`, `SetBool`) and the getters
+   (`GetCommandType` — the integer ordinal of `TMacroCommandType`, `GetStr`, `GetInt`, `GetFloat`,
+   `GetBool`). The setters work only on a bag made by `CreateCommandData`; on a read-only view
+   they do nothing.
 
 3. **Stop the recording**
    ```
@@ -65,6 +74,9 @@ builder.GetCommandsManager → commands                    // ICamIpcMacroComman
    ```
    path := builder.Save()   // writes the macro to disk, registers it, returns the path
    ```
+
+`builder.Update(macro)` updates an existing macro from the fields of the given `ICamIpcMacroInfo`;
+all its parameters are read from that object.
 
 ## Capturing current project state
 
@@ -217,3 +229,14 @@ Helpers: `MacroInfoHelper` (`Id()`, ..., `StepCount()`, `GetStep(i)`, setters `S
 narrows the wrapped object to the concrete language interface. For **SPR** settings the .NET
 getters return empty strings and the setters do nothing, so there is no separate interface to
 request. `References` marshals by value as a comma-separated list.
+
+| Method | Helper (`MacroBuilderLanguageSettingsHelper`) |
+|---|---|
+| `GetTargetFramework()` / `SetTargetFramework(value)` | `TargetFramework()` / `SetTargetFramework(value)` |
+| `GetSDKVersion()` / `SetSDKVersion(value)` | `SDKVersion()` / `SetSDKVersion(value)` |
+| `GetReferences() → IListString*` / `SetReferences(value)` | `References()` / `SetReferences(value)` — raw `IListString` both ways |
+
+The main settings (`ICamIpcMacroBuilderSettings`, from `CreateMainSettings`) are `Get…` / `Set…`
+pairs for `Id`, `Caption`, `Description`, `OutputFolder`, `ExecuteExtensionId` and
+`CreateOperations`; `MacroBuilderSettingsHelper` names the getters without `Get` (`Id()`,
+`Caption()`, ...).

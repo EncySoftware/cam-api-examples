@@ -30,7 +30,8 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 `CAMIPC.DotnetHelper` (`ProjectHelper`, `TechnologistHelper`, `TechOperationHelper`, …) do:
 they build a fresh `TExecuteContext`, pass it, and throw on `rsError`, so the call site looks
 like CAMAPI — `projectCom.Id()`. The `Try…` helpers (`TrySetMachineStateAtLength`,
-`TrySetMachineStateAtMapPoint`) return the status in an `out TResultStatus` instead of throwing.
+`TrySetMachineStateAtMapPoint`) return the status in an `out TResultStatus` instead of throwing;
+`VolumeRemovalGraphHelper.TryCalculate` returns it as its result.
 Members without a helper are called raw as above.
 
 The `AsEnumerable()` walks of the operation and MCD node iterators (`TechOperationIteratorHelper`,
@@ -59,6 +60,9 @@ context, and an error throws in the middle of the `foreach`.
 | `ICamApiRedundantAxesOptimizer` | `ICamIpcRedundantAxesOptimizer` |
 | `ICamApiGeomCLData` | `ICamIpcGeomCLData` |
 | `ICamApiRedundantAxisGraph` | `ICamIpcRedundantAxisGraph` |
+| `ICamApiVolumeRemovalGraph` | `ICamIpcVolumeRemovalGraph` |
+| `IStream` of `ICamApiVolumeRemovalGraph.OpenData` | `ICamIpcVolumeRemovalData` |
+| `ICamApiToolpathCalculationWork` | `ICamIpcToolpathCalculationWork` |
 | `ICamApiPart` | `ICamIpcPart` |
 | `ICamApiSetupStage` | `ICamIpcSetupStage` |
 | `ICamApiPartStage` | `ICamIpcPartStage` |
@@ -262,6 +266,14 @@ There is no helper for `CurrentOperation` / `SetCurrentOperation`, `GetPartAndSt
   no tool, out of limits — is marked as failed inside the project and the calculation as a whole
   ends normally: a call that returned means "did not crash", not "the toolpath is there". Read
   `opCom.Calculated()` of each operation.
+- `CalculateToolpath` and `CalculateAllOperationsToolpath` fail while a toolpath calculation runs.
+  The calculation is a work of the kind `"ToolpathCalculation"` of `ICamIpcRunningWorkManager`: with
+  `ExecuteSettings.Timeout = -1` the call returns once ENCY queues the calculation; then follow its
+  work there and cancel it with its token — see [`running-works.md`](running-works.md). A work of that
+  kind answers `ICamIpcToolpathCalculationWork`: `GetOperationIds(ctx)` → `IListString` (helpers
+  `workCom.AsToolpathCalculationWork()` of `RunningWorkHelper`, then `GetOperationIds()` of
+  `ToolpathCalculationWorkHelper`), plus `GetInstanceId()`. Semantics:
+  [`../api/project.md`](../api/project.md#toolpath-calculation-as-a-running-work).
 
 ### Operation catalogs — ICamIpcOperationCatalogList
 
@@ -359,6 +371,8 @@ the handler calculates asynchronously — `CalculateAllOperationsToolpathSync`.
    - `GetTimeStatistics(ctx)`, `GetBlocksStatistics(ctx)`, `GetLengthStatistics(ctx)`,
      `GetVolumeStatistics(ctx)` → `TCamApiTechOperation…Statistics` (helpers of the same names).
    - `GetRedundantAxesOptimizer(ctx)` → `ICamIpcRedundantAxesOptimizer*`.
+   - `GetVolumeRemovalGraph(ctx)` → `ICamIpcVolumeRemovalGraph*`; fails for a group of operations —
+     see [below](#material-removal-graph--icamipcvolumeremovalgraph).
    - `InitMachineEvaluator(evaluator: ICamIpcMachineEvaluator*, ctx)` — set the evaluator to the
      state of this operation (axes, flips, robot mode, setup coordinate system, external axes)
      before solving with `CalcNextPos5D` — otherwise the solver runs with default flips and a
@@ -404,7 +418,7 @@ The model former interfaces themselves are described in
 
 `Id()`, `Calculated()`, `GetNeedDeleteChips()`, `ChannelIndex()`, the six `ModelFormer…()`
 helpers, `MachineConfiguration()`, `McdTree()`, `RecoveryMcdTree()`, `GetUserParameters()`,
-`GetRedundantAxesOptimizer()`, `InitMachineEvaluator(evalCom)`, `GetTimeStatistics()`,
+`GetRedundantAxesOptimizer()`, `GetVolumeRemovalGraph()`, `InitMachineEvaluator(evalCom)`, `GetTimeStatistics()`,
 `GetBlocksStatistics()`, `GetLengthStatistics()`, `GetVolumeStatistics()`, `GetApproachRule()`,
 `GetReturnRule()`, `GetApproachIsCustom()`, `GetReturnIsCustom()`, `ApplyApproachRuleAsCustom()`,
 `ApplyReturnRuleAsCustom()`. `TechOperationWithGCodeHelper.AsWithGCode()` — see below.
@@ -664,6 +678,73 @@ for (int a = 0; a < optimizerCom.GetAxisCount(); a++)
 }
 ```
 
+### Material removal graph — ICamIpcVolumeRemovalGraph
+
+The removal of an operation along its time, as `ICamApiVolumeRemovalGraph` — what `Calculate`,
+`Revision`, `UntimedVolume` and `NoInitialWorkpiece` mean, the data format and the
+`VolumeRemovalData` / `VolumeRemovalInterval` members are on the
+[CAMAPI page](../api/project.md#material-removal-graph--icamapivolumeremovalgraph). Obtained with
+`opCom.GetVolumeRemovalGraph()` (raw `GetVolumeRemovalGraph(ctx)`), which fails (the helper throws)
+for a group of operations. Both IPC interfaces add `GetInstanceId()`.
+
+What differs over IPC:
+
+- **`Calculate(ctx)` holds the connection.** It returns when the calculation is over: give the
+  context a timeout long enough. The IPC connection of the application is held all the while. The
+  helpers `Calculate(timeoutMs)` / `TryCalculate(timeoutMs)` put `timeoutMs` into
+  `ExecuteSettings.Timeout`: by default `VolumeRemovalGraphHelper.DefaultCalculateTimeoutMs`
+  (30 minutes), `0` means no limit, a negative value throws `ArgumentOutOfRangeException`.
+- **Cancel from another connection.** The calculation is a running work of the kind
+  `"VolumeRemovalCalculation"`, which another connection can cancel with its cancellation token —
+  see [`running-works.md`](running-works.md). `Calculate` then fails.
+- **`OpenData(ctx)` returns `ICamIpcVolumeRemovalData*`**, not an `IStream`: the same file, read in
+  parts. It stays readable while it is held, even when the graph is calculated again. Fails when the
+  graph is not calculated.
+- **`UntimedVolume`, `Revision`, `NoInitialWorkpiece`** are properties without `ctx`.
+
+| `ICamIpcVolumeRemovalGraph` | Helper (`VolumeRemovalGraphHelper`, `CAMIPC.DotnetHelper`) |
+|---|---|
+| `Calculate(ctx)` | `Calculate(timeoutMs = DefaultCalculateTimeoutMs)` (throws), `TryCalculate(timeoutMs = DefaultCalculateTimeoutMs)` → `TResultStatus` |
+| `Revision` (R, `int64`) | `Revision()` → `long` |
+| `UntimedVolume` (R, cm³) | `UntimedVolume()` → `double` |
+| `NoInitialWorkpiece` (R) | `NoInitialWorkpiece()` → `bool` |
+| `OpenData(ctx)` → `ICamIpcVolumeRemovalData*` | `OpenData()` → `ComWrapper<ICamIpcVolumeRemovalData>` (throws when the graph is not calculated) |
+| — | `ReadData()` → `VolumeRemovalData`: `OpenData`, `ReadAllBytes` and `VolumeRemovalData.Parse` in one call |
+
+| `ICamIpcVolumeRemovalData` | Helper (`VolumeRemovalGraphHelper`) | Description |
+|---|---|---|
+| `GetSize(ctx)` → `int64` | `GetSize()` → `long` | Size of the data, bytes |
+| `Read(Offset, Count, ctx)` → `string` | `Read(offset, count)` → `byte[]` | **Base64** of at most `Count` bytes of the data from `Offset` on; fewer at the end of the data, empty after it. `Count` is cut to 4 MB per call. The helper decodes the Base64 |
+| — | `ReadAllBytes()` → `byte[]` | All bytes of the data, read in parts of 1 MB; throws `InvalidDataException` when the data end before their size |
+
+The bytes are parsed by the CAMAPI .NET helper class `VolumeRemovalData` (namespace
+`CAMAPI.DotnetHelper`): `VolumeRemovalData.Parse(bytes)`.
+
+The interval times are counted from the start of the operation; `ICamIpcSimulator.GetOperationStartTime(operation, ctx)`
+(helper `simulatorCom.GetOperationStartTime(opCom)`) gives that start on the scale of
+`SimulationCurrentTime`, in the simulation work mode only — see
+[`nc-simulation.md`](nc-simulation.md#icamipcsimulator--machining-simulation-ipc).
+
+```csharp
+using CAMAPI.DotnetHelper;    // VolumeRemovalData
+using CAMIPC.DotnetHelper;    // TechOperationHelper, VolumeRemovalGraphHelper, SimulatorHelper
+
+using var graphCom = opCom.GetVolumeRemovalGraph();   // throws for a group of operations
+graphCom.Calculate();                                  // holds the IPC connection until the calculation is over
+
+using var dataCom = graphCom.OpenData();
+byte[] bytes = dataCom.ReadAllBytes();                 // GetSize() bytes, read in parts
+VolumeRemovalData data = VolumeRemovalData.Parse(bytes);
+// or in one call: VolumeRemovalData data = graphCom.ReadData();
+
+// The intervals on the simulation time; GetOperationStartTime throws outside the simulation work mode
+using var simulatorCom = projectCom.Simulator();
+double operationStart = simulatorCom.GetOperationStartTime(opCom);
+foreach (var interval in data.Intervals)
+    Console.WriteLine($"{operationStart + interval.StartTime:F3} min: {interval.VolumeCm3} cm3, " +
+        $"F{interval.FeedMmPerMin} S{interval.Rpm}");
+```
+
 ### G-code based operations — ICamIpcTechOperationWithGCode
 
 Implemented only by the G-code based milling and turning operations; query it from
@@ -787,6 +868,9 @@ the reference to the base operation XML is in `Arr['RefOperations'][0]`. `BaseOp
   (`ApplicationHelper.StartAsyncWork`, `WaitForAsyncWork`, `IsBusy`). In this domain the helpers
   use it for the toolpath calculation — see
   [Calculating toolpaths over IPC](#calculating-toolpaths-over-ipc).
+- `ICamIpcVolumeRemovalGraph.Calculate` is synchronous and holds the IPC connection of the application
+  until the removal is calculated: its helper gives the call a long timeout of its own — see
+  [Material removal graph](#material-removal-graph--icamipcvolumeremovalgraph).
 - Events (`RegisterHandler`) come to the application through its `ICamIpcEventListener`;
   `ICamIpcEventHandler.GetTimeOut` decides whether ENCY waits for the handler (-1 asynchronous,
   the default; 0 without a limit; a positive value in milliseconds). See

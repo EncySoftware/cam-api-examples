@@ -17,11 +17,16 @@ These interfaces are used by the ENCY cloud service to push cloud-state changes 
 Obtained by casting `ICamIpcApplication` to `ICloudsIpcApplication` (if the running instance supports cloud features).
 
 ```csharp
-// Cast the connected application to ICloudsIpcApplication (perform the cast inside Invoke
-// — never against the raw .Instance, which is not safe across the MTA boundary).
-using var cloudAppCom = applicationCom.InvokeAndWrap(app => app as ICloudsIpcApplication);
-if (cloudAppCom.IsNull)
-    throw new Exception("This ENCY instance does not support cloud integration.");
+using CAMAPI.DotnetHelper;
+using CAMAPI.ResultStatus;
+using CAMIPC.CloudsApp;
+using CAMIPC.ExecuteContext;
+
+// Cast the connected application to ICloudsIpcApplication through the wrapper
+// (never against the raw .Instance, which is not safe across the MTA boundary).
+// AsInstanceOf returns null when the object does not implement the interface.
+using var cloudAppCom = applicationCom.AsInstanceOf<ICloudsIpcApplication>()
+    ?? throw new Exception("This ENCY instance does not support cloud integration.");
 
 var ctx = new TExecuteContext();
 using var cloudProjectCom = cloudAppCom.InvokeAndWrap(app =>
@@ -38,14 +43,14 @@ if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
 
 | Method | Description |
 |---|---|
-| `SetPid(pid, ctx)` | Registers the PID of the cloud client process with ENCY |
-| `SetIsShared(isShared, ctx)` | Marks the project as shared (or not) |
-| `SetIsOutdated(isOutdated, ctx)` | Signals that a newer version is available on the cloud server |
-| `SetHasNewMessages(hasNewMessages, ctx)` | Signals that the project has new messages in its chat |
-| `SetLastUpdateTime(lastUpdateTime, ctx)` | Sets the last update time of the cloud project (`FILETIME`) |
+| `SetPid(Pid, ref ctx)` | Registers the PID of the cloud client process with ENCY |
+| `SetIsShared(IsShared, ref ctx)` | Marks the project as shared (or not) |
+| `SetIsOutdated(IsOutdated, ref ctx)` | Signals that a newer version is available on the cloud server |
+| `SetHasNewMessages(HasNewMessages, ref ctx)` | Signals that the project has new messages in its chat |
+| `SetLastUpdateTime(LastUpdateTime, ref ctx)` | Sets the last update time of the cloud project (`FILETIME`) |
 
 ```csharp
-var ctx = new TExecuteContext();
+ctx = new TExecuteContext();   // a fresh context for the next calls (ctx of the snippet above)
 
 // Tell ENCY the project is now shared
 cloudProjectCom.Invoke(p => p.SetIsShared(true, ref ctx));
@@ -69,10 +74,15 @@ Defined in: `CAMIPC.FunctionalTest.idl`
 ### Obtaining IIpcFunctionalTest
 
 ```csharp
+using CAMAPI.DotnetHelper;
+using CAMAPI.Generic.List;
+using CAMAPI.ResultStatus;
+using CAMIPC.ExecuteContext;
+using CAMIPC.FunctionalTest;
+
 // Cast the application to IIpcCamAppTests first
-using var testAppCom = applicationCom.InvokeAndWrap(app => app as IIpcCamAppTests);
-if (testAppCom.IsNull)
-    throw new Exception("This ENCY instance does not expose the test interface.");
+using var testAppCom = applicationCom.AsInstanceOf<IIpcCamAppTests>()
+    ?? throw new Exception("This ENCY instance does not expose the test interface.");
 
 var ctx = new TExecuteContext();
 using var testCom = testAppCom.InvokeAndWrap(a => a.CreateFunctionalTest(ref ctx));
@@ -100,8 +110,8 @@ testCom.Invoke(t => t.SimulateAll(ref ctx));
 // Generate a new etalon (reference output) at the given path
 testCom.Invoke(t => t.MakeEtalon(@"C:\TestData\Etalons\FaceMilling", ref ctx));
 
-// Compare current output against the etalon; IgnoreItems filters paths to skip
-IListString? ignoreItems = null; // pass null to compare everything
+// Compare current output against the etalon; IgnoreItems (IListString*) names the items to leave out
+IListString? ignoreItems = null; // none here
 testCom.Invoke(t => t.CompareEtalon(@"C:\TestData\Etalons\FaceMilling", ignoreItems, ref ctx));
 if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
     throw new Exception("Etalon mismatch: " + ctx.ResultStatus.Description);
@@ -111,23 +121,24 @@ Additional methods:
 
 | Method | Purpose |
 |---|---|
-| `SetMultiprocessorMode(multiprocessorMode, ctx)` | Turn the multiprocessor mode on/off |
-| `SetSimulationByGCode(simulationByGCode, ctx)` | Turn simulation by G-code on/off |
-| `ResetSimulation(ctx)` | Reset the simulation |
-| `SimulateAllSmooth(ctx)` | Run the smooth simulation of everything |
-| `RunScript(scriptPath, ctx)` | Run a script file inside ENCY |
-| `SaveStcx(ctx)` | Save the current project as `.stcx` |
-| `CompareEtalonSources(etalonPath, ignoreItems, ctx)` | Compare the etalon sources with the generated sources |
-| `CheckActiveProjectHasNoIncorrectChars(ctx)` | Check that the active project has no incorrect characters |
+| `SetMultiprocessorMode(MultiprocessorMode, ref ctx)` | Turn the multiprocessor mode on/off |
+| `SetSimulationByGCode(SimulationByGCode, ref ctx)` | Turn simulation by G-code on/off |
+| `ResetSimulation(ref ctx)` | Reset the simulation |
+| `SimulateAllSmooth(ref ctx)` | Run the smooth simulation of everything |
+| `RunScript(ScriptPath, ref ctx)` | Run a script file inside ENCY |
+| `SaveStcx(ref ctx)` | Save the current project as `.stcx` |
+| `CompareEtalonSources(EtalonPath, IgnoreItems, ref ctx)` | Compare the etalon sources with the generated sources |
+| `CheckActiveProjectHasNoIncorrectChars(ref ctx)` | Check that the active project has no incorrect characters |
+
+The methods of the snippet above: `NewProject(ref ctx)`, `Import(ImportFilePath, ref ctx)`, `Run(TestPath, ref ctx)` (`TestPath` is the path to the `.stjob` file), `SimulateAll(ref ctx)`, `MakeEtalon(EtalonPath, ref ctx)`, `CompareEtalon(EtalonPath, IgnoreItems, ref ctx)`.
 
 ### Typical Test Harness Pattern
 
 ```csharp
 public static void RunTest(ComWrapper<ICamIpcApplication> applicationCom, string stjobPath, string etalonPath)
 {
-    using var testAppCom = applicationCom.InvokeAndWrap(app => app as IIpcCamAppTests);
-    if (testAppCom.IsNull)
-        throw new Exception("Test interface not available.");
+    using var testAppCom = applicationCom.AsInstanceOf<IIpcCamAppTests>()
+        ?? throw new Exception("Test interface not available.");
 
     var ctx = new TExecuteContext();
     using var testCom = testAppCom.InvokeAndWrap(a => a.CreateFunctionalTest(ref ctx));
@@ -179,10 +190,10 @@ using var plmManagerCom = applicationCom.PLMManager();
 
 | Method | Description |
 |---|---|
-| `GetInstanceId() → string` | IPC instance identifier of this PLM manager |
-| `FindFirstConnectionByExtensionType(extensionTypeId, ctx) → string` | The first connection of the given PLM extension type, as a connection id |
-| `GetConnectionsByExtensionType(extensionTypeId, ctx) → string` | The connections of the given PLM extension type. CAMAPI returns an `IPLMConnectionsList`; over IPC the list comes back as one string, whose format the IDL does not describe |
-| `FindConnectionsByParameter(extensionTypeId, parameterId, value, ctx) → string` | The connections of the given PLM extension type whose connection parameter `parameterId` equals `value`, compared ignoring case; only connection parameters are searched, login parameters never are. Lets an external caller pick the connection by what it knows (for example the name of the PLM database) instead of the connection name configured on this machine. CAMAPI returns an `IPLMConnectionsList` ([`IPLMManager`](../api/plm.md#iplmmanager)); over IPC the names of the connections come back in one string, separated by `;` |
+| `GetInstanceId() → string` | IPC instance identifier of this PLM manager (used in IPC messages) |
+| `FindFirstConnectionByExtensionType(ExtensionTypeId, ref ctx) → string` | The first connection of the given PLM extension type, as a connection id |
+| `GetConnectionsByExtensionType(ExtensionTypeId, ref ctx) → string` | The connections of the given PLM extension type. CAMAPI returns an `IPLMConnectionsList`; over IPC the list comes back as one string, whose format the IDL does not describe |
+| `FindConnectionsByParameter(ExtensionTypeId, ParameterId, Value, ref ctx) → string` | The connections of the given PLM extension type whose connection parameter `ParameterId` equals `Value`, compared ignoring case; only connection parameters are searched, login parameters never are. Lets an external caller pick the connection by what it knows (for example the name of the PLM database) instead of the connection name configured on this machine. CAMAPI returns an `IPLMConnectionsList` ([`IPLMManager`](../api/plm.md#iplmmanager)); over IPC the names of the connections come back in one string, separated by `;` |
 
 ```csharp
 // plmExtensionTypeId: the id of the PLM extension
@@ -209,6 +220,6 @@ string names = plmManagerCom.Invoke(m =>
 string[] connectionNames = names.Split(';', StringSplitOptions.RemoveEmptyEntries);
 ```
 
-The `ExtensionTypeId` parameter is the unique identifier string registered by the PLM extension plugin in ENCY's extension registry. It is defined by the PLM extension author and documented in that extension's specification.
+The `ExtensionTypeId` parameter is the unique identifier string registered by the PLM extension plugin in ENCY's extension registry (the `id` of its description, `IExtensionTypeInfo.Id`). It is defined by the PLM extension author and documented in that extension's specification.
 
-The connection id is what the PLM methods of the application take: `ICamIpcApplication.OpenProjectFromPLM(plmItemId, connectionId, ctx)` and `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId, operationId, ctx)` — see [application.md](application.md#remote-application-methods-require-texecutecontext). With an empty `connectionId`, `ImportToolsFromPLM` uses the only connection of the extension type and fails when there are several.
+The connection id is what the PLM methods of the application take: `ICamIpcApplication.OpenProjectFromPLM(PLMItemId, ConnectionId, ref ctx)` and `ImportToolsFromPLM(ExtensionTypeId, ItemIds, ConnectionId, OperationID, ref ctx)` (helpers `appCom.OpenProjectFromPLM(plmItemId, connectionId)` and `appCom.ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "")`) — see [application.md](application.md#remote-application-methods-require-texecutecontext). With an empty `ConnectionId`, `ImportToolsFromPLM` uses the only connection of the extension type and fails when there are several.

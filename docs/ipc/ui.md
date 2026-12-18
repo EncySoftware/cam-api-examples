@@ -4,7 +4,7 @@ This document covers the out-of-process UI interfaces for controlling the ENCY m
 
 The meaning of the members is the same as in the in-process API — read [`../api/ui.md`](../api/ui.md) for it. This document lists what differs over IPC. Automation of the interface (`GetUiAutomation` of the main form and of the Prime view model) has its own page: [ui-automation.md](ui-automation.md).
 
-Most IPC UI methods take a `TExecuteContext` parameter in place of the CAMAPI `out TResultStatus` (see [`connection.md`](connection.md#texecutecontext)); CAMAPI properties become `GetXxx(ctx)` / `SetXxx(value, ctx)` functions. Some members have no context — the tables below show them without `ctx`: `BeginFreeze`, `EndFreeze`, the file, dialog and cloud/PLM actions of the main form, the getters of `ICamIpcMainFormUiInfo`, and a few members of the Prime view model. The `CAMIPC.DotnetHelper` extension methods create the context and throw on `rsError`; members without a helper are called raw:
+Most IPC UI methods take a `TExecuteContext` parameter in place of the CAMAPI `out TResultStatus` (see [`connection.md`](connection.md#texecutecontext)); CAMAPI properties become `GetXxx(ctx)` / `SetXxx(value, ctx)` functions. Some members have no context — the tables below show them without `ctx`: `BeginFreeze`, `EndFreeze`, the file, dialog and cloud/PLM actions of the main form, the getters of `ICamIpcMainFormUiInfo`, the members of `ICamIpcGeometryPickResult`, a few members of the Prime view model and the list-editing members of `ICamIpcListPrimeViewModel`. The `CAMIPC.DotnetHelper` extension methods create the context and throw on `rsError`; members without a helper are called raw:
 
 ```csharp
 var ctx = new TExecuteContext();
@@ -374,7 +374,8 @@ context:
 | `GetInstanceTagColor()` | `int` | Background color of the instance tag; undefined when the text is empty |
 
 While ENCY is parked in Prime, `ApplicationMainFormUiInfoChanged` comes after a change of the
-instance tag (including when it clears itself after its owner exits); outside Prime it does not —
+instance tag (including when it clears itself after its owner exits; changes close together come as
+one event with the last state); outside Prime it does not —
 read `ICamIpcInstanceTag.GetText`. Helpers: `GetInstanceTagText()`, `GetInstanceTagColor()`.
 
 ### Usage example
@@ -412,7 +413,7 @@ IPC proxy for the 3D viewport. The CAMAPI properties become functions with `ctx`
 
 | Method | Description |
 |---|---|
-| `GetScaleFactor(ctx) → double` | Current zoom factor |
+| `GetScaleFactor(ctx) → double` | View port scale factor |
 | `GetViewMode(ctx) → TViewPortViewMode` | Current rendering mode |
 | `ZoomAll(fluently, ctx)` | Fits all geometry into view |
 | `GetMatrix(ctx) → TST3DMatrix` | Reads the view transformation matrix |
@@ -474,7 +475,8 @@ GetVisible(ctx) → boolean
 SetVisible(value, ctx)
 ```
 
-`GetVisible` / `SetVisible` replace the CAMAPI `Visible` property.
+`GetVisible` / `SetVisible` replace the CAMAPI `Visible` property. There is no helper for
+`ICamIpcViewCube` (nor for `ICamIpcViewPort.GetCube`): call the members raw, as below.
 
 `TViewCubeRotateMode` has the same 26 values as in the in-process API — all **Faces** (6), **Edges** (12), and **Corners** (8). See [api/ui.md](../api/ui.md#tviewcuberotatemode-enum--all-values) for the complete list.
 
@@ -503,6 +505,13 @@ starts a new Prime, `GetPrime(processId, ctx)` returns a running one, `GetPrimes
 running Primes started from the same installation, and `KillPrime(processId, ctx)` kills one.
 Helpers: `helperCom.GetPrimes()`, `helperCom.TryGetPrimes(out primesCom, out description)`,
 `helperCom.GetPrime(processId)` (`IsNull` when no running Prime has this id).
+
+Inside ENCY, an extension gets the Prime that holds the tab of its own instance through
+`ICamApiApplication.GetPrime` — the same `ICamIpcPrimeViewModel` object; .NET helpers
+`appCom.GetPrime()` (throws when the instance runs without Prime) and `appCom.TryGetPrime(out status)`
+(null and `rsError` instead) of `CamApiApplicationHelper` in `CAMIPC.DotnetHelper`. Its
+`ShowApplication(Environment.ProcessId)` shows the tab of this instance. See
+[`../api/application.md` → GetPrime](../api/application.md#getprime).
 
 ### Properties
 
@@ -548,8 +557,8 @@ Requests and notifications of an embedded ENCY instance; `appId` is `Int64`, no 
 |---|---|
 | `GetInterfaceTextsAt(x, y, ctx) → string` | Texts of the Prime window or its start page under a screen point, with the keys of their strings, nearest first: JSON `[{"text", "keys", "app"}]` |
 | `ApplyInterfaceTranslation(app, key, translation, ctx) → string` | Gives the key a new value in the dictionary of `app` (as `GetInterfaceTextsAt` names it) until Prime is closed. Fails when the key is not a string of the application or the value is empty or has other format specifiers or line breaks. Returns `""`, or why the window shows the new value only when opened again |
-| `PressSaveMenuItem(caption, ctx)` | Presses the item with this caption in the menu of the Prime Save button for the current tab, as the user does, without showing the menu. Meant for automated tests. Helper `PressSaveMenuItem(caption)` |
-| `GetUiStateJson(ctx) → string` | State of the Prime window for automated tests: JSON `{"currentAppId": int, "modalState": int, "headerEnabled": bool, "projectButtonsEnabled": bool, "saveEnabled": bool, "showingApp": bool, "themeIndex": int}`. `modalState` counts the modal states the ENCY instance of the current tab entered and did not leave yet; while it is above zero the header is disabled. `themeIndex` is the theme Prime is painted in. Helper `GetUiStateJson()` |
+| `PressSaveMenuItem(caption, ctx)` | Presses the item with this caption in the menu of the Prime Save button for the current tab, as the user does, without showing the menu. Meant for automated tests. `rsError` when there is no current tab, the Save button is disabled (the ENCY instance of the tab is busy or in a modal state), or the menu has no enabled item with this caption. Helper `PressSaveMenuItem(caption)` |
+| `GetUiStateJson(ctx) → string` | State of the Prime window for automated tests: JSON `{"currentAppId": int, "modalState": int, "headerEnabled": bool, "projectButtonsEnabled": bool, "saveEnabled": bool, "showingApp": bool, "themeIndex": int}`. `modalState` counts the modal states the ENCY instance of the current tab entered and did not leave yet; while it is above zero the header is disabled. `themeIndex` is the theme Prime is painted in, as `ICamIpcTheme.GetIndex` gives it. Helper `GetUiStateJson()` |
 
 ### Automation, start page and language
 

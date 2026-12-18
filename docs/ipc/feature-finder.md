@@ -66,6 +66,7 @@ IPC interfaces import and reuse them unchanged. See [`../api/feature-finder.md �
 (same access path as CAMAPI, just on the IPC project object).
 
 ```csharp
+using CAMAPI.DotnetHelper;    // ComWrapper
 using CAMAPI.FeatureFinder;   // enums: TCamApiFeatureType, ...
 using CAMIPC.DotnetHelper;
 using CAMIPC.FeatureFinder;   // ICamIpcFeature*
@@ -102,7 +103,8 @@ as in CAMAPI.
 typed scan and the features of SCAD drawings (`caft25D…`) are not reachable through it. The
 `CAMAPI.Feature25D` interfaces (`ICamApi25DFeature`, `ICamApi25DPart`,
 [`../api/feature25d.md`](../api/feature25d.md)) have no IPC counterpart.
-`GetFeaturesForNode` recognizes the features of one geometry tree node; calling it for each node
+`GetFeaturesForNode` recognizes the features of one geometry tree node, named by its full name
+(`ICamIpcGeometryTreeNode.FullName`, helper `nodeCom.FullName()`); calling it for each node
 (as the in-process example [`FeatureFinderViewerNet`](../../UI/FeatureFinderViewerNet/project/main/Services/FeatureScanService.cs)
 does) scans node by node over IPC.
 
@@ -120,7 +122,17 @@ The specialised feature interfaces (`ICamIpcHoleFeature`, `ICamIpcComplexHoleFea
 `ICamIpcChamferFeature`, `ICamIpcPlaneFeature`, `ICamIpcEdgeFeature`,
 `ICamIpcTangentEdgeFeature`) expose the identical measurement properties documented in
 [`../api/feature-finder.md §7`](../api/feature-finder.md#7-specialised-feature-interfaces-queryinterface),
-each with an added `GetInstanceId()` and no context parameter.
+each with an added `GetInstanceId()` and no context parameter. The `As…Feature()` casts return a
+null wrapper (`.IsNull`) when the feature does not implement the interface. A groove of a complex
+hole (`complexCom.GetGroove(i)`) is a `ComWrapper<ICamIpcFeature>` and has no `As…` helper: cast it
+with `InvokeAndWrap(f => f as ICamIpcHoleGrooveFeature)`.
+
+A feature goes into the job assignment of an operation without touching the selection, as in
+CAMAPI ([`../api/feature-finder.md §8`](../api/feature-finder.md#8-driving-operation-creation-from-a-feature)):
+`ICamIpcModelFormerWithHoles.AddHoleFromFeature(Feature)` and
+`ICamIpcModelFormerWithPocket.AddPocketFromFeature(Feature)` take an `ICamIpcFeature`; helpers
+`AddHoleFromFeature(featureCom)` / `AddPocketFromFeature(featureCom)` in `ModelFormerWithHolesHelper` /
+`ModelFormerWithPocketHelper` of `CAMIPC.DotnetHelper` ([nc-simulation.md](nc-simulation.md)).
 
 ### Typical flow
 
@@ -141,9 +153,26 @@ for (int i = 0; i < count; i++)
 }
 ```
 
-> **Direct access (IDL):**
-> `finderCom.InvokeAndWrap(f => { var ctx = new TExecuteContext(); var list = f.GetFeatures(false, ref ctx); ... })`
-> — check `ctx.ResultStatus.Code` yourself after each raw call.
+**Direct access (IDL).** The helpers pass a fresh default context (no time limit). For other
+settings make the raw call inside `Invoke` and check `ctx.ResultStatus.Code` yourself:
+
+```csharp
+using CAMAPI.ResultStatus;     // TResultStatusCode
+using CAMIPC.ExecuteContext;   // TExecuteContext
+
+finderCom.Invoke(f =>
+{
+    var ctx = new TExecuteContext();
+    ctx.ExecuteSettings.Timeout = 600000;   // ms for the whole call
+    f.RunRecognition(true, ref ctx);
+    if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+        throw new Exception(ctx.ResultStatus.Description);
+});
+```
+
+A raw call that returns an interface can hand the status to `InvokeAndWrap`, which throws on
+`rsError`: `finderCom.InvokeAndWrap(f => { var ctx = new TExecuteContext(); return (f.GetFeatures(false, ref ctx), ctx.ResultStatus); })`.
+See [connection.md](connection.md#texecutecontext) for `ExecuteSettings`.
 
 ---
 

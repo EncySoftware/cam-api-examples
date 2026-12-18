@@ -35,7 +35,7 @@ Base settings interface returned by `CreateSettings`. Provides `GetInstanceId()`
 
 ### ICamIpcMakeCncDotnetSettings
 
-The CAMAPI property `SettingsFilePath` is a pair of methods. No `GetInstanceId()`.
+The CAMAPI property `SettingsFilePath` is a pair of methods. No `GetInstanceId()`. The helpers of both settings interfaces are in `MakeCncSettingsHelper`.
 
 | Method | Helper | Description |
 |--------|--------|-------------|
@@ -64,7 +64,7 @@ The CAMAPI properties `OutputFolder` and `NcFileName` are pairs of methods. No `
 
 ### GenerateNC and result objects
 
-`ICamIpcProject.SaveCLDataInfo(OutputFileName, OperationsIterator, ctx)` (helper `projectCom.SaveCLDataInfo(outputFileName, operationsIteratorCom)`) writes the CLData file — it must have the `inpcld` extension; a null iterator takes all operations enabled for postprocessing — and returns the `ICamIpcNCMakerCLDataInfo` that `GenerateNC` takes.
+`ICamIpcProject.SaveCLDataInfo(OutputFileName, OperationsIterator, ctx)` (helper `projectCom.SaveCLDataInfo(outputFileName, operationsIteratorCom)`) writes the CLData file — it must have the `inpcld` extension; a null iterator takes all operations enabled for postprocessing — and returns the `ICamIpcNCMakerCLDataInfo` that `GenerateNC` takes. The helpers of both interfaces below are in `NCGenerationResultsHelper`.
 
 | Interface | Method | Helper | Description |
 |---|---|---|---|
@@ -137,6 +137,7 @@ All are read/write properties with no context parameter, identical to the direct
 | `CompensationCurveVisible` | bool | Tool compensation curve shown in the simulation viewport |
 | `SimulationMethod` | `TCamIpcSimulationMethod` | `ipcsmSolid` (0) — solid model (B-Rep) · `ipcsmVoxel` (1) — voxel model, 3-axis · `ipcsmVoxel5d` (2) — voxel model, 5-axis. The IPC enumeration replaces `TCamApiSimulationMethod` (`csm*`) |
 | `MultiChannelMode` | bool | Multi-channel simulation mode |
+| `SimulationCurrentTime` | double | Current simulation time in minutes from the beginning of the technological process, as `ICamApiSimulator.SimulationCurrentTime`; setting it moves the simulation cursor to the corresponding point on the toolpath. See [Simulation time and the start of an operation](#simulation-time-and-the-start-of-an-operation) |
 
 ### Methods (no context)
 
@@ -163,6 +164,7 @@ Fast simulation methods, smooth simulation control and error navigation have no 
 | `GetChannel(Index, ctx)` | `Channel(index)` | Channel `0..ChannelCount-1`, `ICamIpcMcdChannel*` |
 | `RegisterHandler(HandlerIdent, Handler, Listener, ctx)` | `RegisterHandler(handlerIdent, handler, listener)` | Register a handler of the simulator events (below) |
 | `UnregisterHandler(HandlerIdent, ctx)` | `UnregisterHandler(handlerIdent)` | Unregister it |
+| `GetOperationStartTime(Operation, ctx)` | `GetOperationStartTime(operationCom)` | Start of the operation (`ICamIpcTechOperation*`) on the time scale of the simulation, minutes — see [below](#simulation-time-and-the-start-of-an-operation) |
 
 ```csharp
 using var simulatorCom = projectCom.Simulator();
@@ -176,7 +178,27 @@ simulatorCom.SaveMachiningResultToSTL(null, stlPath);
 
 [`ApplicationNet/FullWorkflow3DProject/project/main/SimulationHelper.cs`](../../ApplicationNet/FullWorkflow3DProject/project/main/SimulationHelper.cs) does the same with raw calls, after switching the main window to the simulation mode (`SetMainWorkMode(TMainWorkMode.mwmSimulating, ref ctx)`).
 
-**Not available over IPC** (members of `ICamApiSimulator` without an `ICamIpcSimulator` counterpart): `ResetWorkpiece`, `WorkpieceVisible`, `ToolVisible`, `SourceModelVisible`, `ToolPathVisible`, `Visualization3DEnabled`, `ChannelsVisible`, `GCodeViewVisible`, `ColoredWorkpiece`, `MetallicWorkpiece`, `WorkpieceColor`, `VideoMode`, `DeleteChips`, `SwapPhysicMulti`, `SimulationCurrentTime`. The simulation tolerances (`ICamApiProject.SimulationTolerances`, `ICamApiSimulationTolerances`) have no IPC counterpart either.
+**Not available over IPC** (members of `ICamApiSimulator` without an `ICamIpcSimulator` counterpart): `ResetWorkpiece`, `WorkpieceVisible`, `ToolVisible`, `SourceModelVisible`, `ToolPathVisible`, `Visualization3DEnabled`, `ChannelsVisible`, `GCodeViewVisible`, `ColoredWorkpiece`, `MetallicWorkpiece`, `WorkpieceColor`, `VideoMode`, `DeleteChips`, `SwapPhysicMulti`. The simulation tolerances (`ICamApiProject.SimulationTolerances`, `ICamApiSimulationTolerances`) have no IPC counterpart either.
+
+### Simulation time and the start of an operation
+
+Both mirror CAMAPI ([Simulation time and the start of an operation](../api/nc-simulation.md#simulation-time-and-the-start-of-an-operation)), including the need for the simulation work mode:
+
+- `SimulationCurrentTime` is a read/write property without a context (helpers `SimulationCurrentTime()` / `SetSimulationCurrentTime(value)`). Setting it moves the simulation cursor and raises `SimulatorCursorMoved`.
+- `GetOperationStartTime(Operation, ctx)` takes an `ICamIpcTechOperation*` and returns the start of the operation in minutes, as `ICamApiSimulator.GetOperationStartTime`: the times of its toolpath nodes and of its material removal graph (`ICamIpcTechOperation.GetVolumeRemovalGraph`, see [project.md](project.md#material-removal-graph--icamipcvolumeremovalgraph)) are counted from it. It fails when the operation is not of the current project or the main work mode is not simulating; the helper `GetOperationStartTime(operationCom)` throws then.
+
+```csharp
+appCom.SetMainWorkMode(TMainWorkMode.mwmSimulating);   // CAMAPI.ApplicationMainForm
+
+using var projectCom = appCom.Project();
+using var simulatorCom = projectCom.Simulator();
+using var technologistCom = projectCom.Technologist();
+using var operationCom = technologistCom.GetOperationById(operationId);
+
+double start = simulatorCom.GetOperationStartTime(operationCom);   // minutes
+simulatorCom.SetSimulationCurrentTime(start + 0.5);               // half a minute after the start of the operation
+double now = simulatorCom.SimulationCurrentTime();
+```
 
 ### Simulator events
 
@@ -185,7 +207,7 @@ simulatorCom.SaveMachiningResultToSTL(null, stlPath);
 | `ICamIpcHandlerSimulatorStarted` | `926436e9-761a-4509-abfe-04b61fa2e31b` | `SimulatorStarted(HandlerIdent)` — right after a simulation run of the project starts |
 | `ICamIpcHandlerSimulatorStopped` | `6bca4da9-b7fe-4f76-b123-f3635e3ef4d9` | `SimulatorStopped(HandlerIdent)` — right after a simulation run ends |
 | `ICamIpcHandlerSimulatorStoppedWithReason` | `af9dc55e-5264-4fe3-9e2f-ba0dea277999` | `SimulatorStoppedWithReason(HandlerIdent, Reason)` — right after a run ends, with the reason (`TCamApiSimulationStopReason` of `CAMAPI.Simulator`); comes once after every `SimulatorStarted`, right after `SimulatorStopped` |
-| `ICamIpcHandlerSimulatorCursorMoved` | `6bcc04cc-5955-45d1-97bd-14a0279cedd1` | `SimulatorCursorMoved(HandlerIdent)` — the cursor of the simulator moved outside a run (a command or an operation became current, a step backward, the simulation time was set); may come more than once for one move; setting `CurrentMcdNode` or `CurrentOperation` of a channel does not call it. Read the new position from the channels |
+| `ICamIpcHandlerSimulatorCursorMoved` | `6bcc04cc-5955-45d1-97bd-14a0279cedd1` | `SimulatorCursorMoved(HandlerIdent)` — the cursor of the simulator moved outside a run (a command or an operation became current, a step backward, the simulation time was set); may come more than once for one move; setting `CurrentMcdNode` or `CurrentOperation` of a channel does not call it. Read the new position from the channels and `SimulationCurrentTime` |
 
 The events are those of CAMAPI ([simulation events](../api/nc-simulation.md#simulation-events), with the values of `TCamApiSimulationStopReason`). The CAMIPC `SimulatorHelper` has no per-event `Register…Handler` methods: implement the handler interfaces you need on one class and register it with `RegisterHandler`. `RegisterHandler` takes a listener instead of the CAMAPI list of event names ([connection.md](connection.md#icamipceventlistener--subscribing-to-ency-events)). **Only a synchronous handler is accepted:** `GetTimeOut` of its interfaces must return 0 or more, otherwise the registration fails. CAM waits for the handler of `SimulatorStarted`, so `SimulatorStopped` never overtakes it. Calls of the handler to CAM wait while your application waits for a blocking call of its own.
 
@@ -316,11 +338,11 @@ Mirrors the `ICamApiModelFormer` family. An `ICamIpcTechOperation` exposes the f
 | `ModelFormerWorkpiece` | `operationCom.ModelFormerWorkpiece()` | Stock material geometry |
 | `ModelFormerRestrictions` | `operationCom.ModelFormerRestrictions()` | Restricted (keep-out) areas |
 | `ModelFormerFixtures` | `operationCom.ModelFormerFixtures()` | Fixture bodies |
-| `ModelFormerHoles` | `operationCom.ModelFormerHoles()` | Plunge points (pre-drilled holes); null when the operation takes none |
+| `ModelFormerHoles` | `operationCom.ModelFormerHoles()` | Plunge points (pre-drilled holes); null when the operation takes none (the helper then returns a null wrapper, check `IsNull`) |
 
 The specialised interfaces (`ICamIpcModelFormerWith…`) are obtained by casting the former: `mfCom.AsInstanceOf<ICamIpcModelFormerWithHoles>()` (null when unsupported) or `mf is ICamIpcModelFormerWithHoles` inside `Invoke`; three have helpers, `AsWithFaces()`, `AsWithZones()`, `AsWithFixtures()`, which return a null wrapper (`IsNull`) when unsupported — unlike the CAMAPI `AsWithZones()`, which throws. Item-level helpers: `AsLcs()`, `AsTwoPoints()`, `AsGeometryGroup()`, `AsWithBridges()` (2D curve item), all null wrappers for other items. The `Add…Selected()` methods operate on the current geometry selection and return `ICamIpcListModelItem*` (`Count`, `GetItem(Index)`, `Add`, `RemoveAt`, `Clear`; no `GetInstanceId()`).
 
-**Which calls take a `TExecuteContext`:** on the former — `MakeSupportedItems`, `DeleteItemById`, `BeginEdit`, `EndEdit`; the primitive factories (`AddBox…`, `AddCylinder…`, `AddTube…`, `AddCasting`, `AddTurnWorkpiece`, `AddPolygonalPrism`); the bridges (`GenerateBridges`, `ClearBridges`); the lathe items; and the item methods marked so below. Everything else — `Add…Selected()`, `AddReference`, `AddEmptyWorkpiece`, `CreateNewHole`, `AddHoleFromFeature`, `AddPocketFromFeature`, `AddSolidSelected`, fixtures, pick-and-place, point welding, probing — takes none.
+**Which calls take a `TExecuteContext`:** on the former — `MakeSupportedItems`, `DeleteItemById`, `BeginEdit`, `EndEdit`; the primitive factories (`AddBox…`, `AddCylinder…`, `AddTube…`, `AddCasting`, `AddTurnWorkpiece`, `AddPolygonalPrism`); the bridges (`GenerateBridges`, `ClearBridges`); of the lathe items the factories, `SetActiveCycle` and the tagged-union `Get…`/`Set…` pairs (see [Lathe items](#lathe-contouring-grooving-and-threading-items)); and the item methods marked so below. Everything else — `Add…Selected()`, `AddReference`, `AddEmptyWorkpiece`, `CreateNewHole`, `AddHoleFromFeature`, `AddPocketFromFeature`, `AddSolidSelected`, fixtures, pick-and-place, point welding, probing — takes none.
 
 ### ICamIpcModelFormer
 
@@ -351,7 +373,7 @@ The specialised interfaces (`ICamIpcModelFormerWith…`) are obtained by casting
 
 ### Model items — ICamIpcModelItem
 
-Every item of a former is an `ICamIpcModelItem`: `IsVisible`, `IsRemovable`, `IsEmpty`, `Caption`, `ID` (RW); `ItemType` (`TModelItemType`), `ItemGUID`, `XmlID`, `Role` (`TModelItemRole`) (R); `IsSelected` (RW — writing selects the item in its former and fails for an item outside a former); `ExtensionId` (RW — the extension of the `model_former_items` group that edits the item); `Clear()`. `ICamApiModelItem.ClassName` has no IPC counterpart. Helpers (`ModelItemHelper`): `IsSelected()`, `SetIsSelected(value)`, `ExtensionId()`, `SetExtensionId(value)`; read the other properties through `Invoke`.
+Every item of a former is an `ICamIpcModelItem`: `IsVisible`, `IsRemovable`, `IsEmpty`, `Caption`, `ID` (RW); `ItemType` (`TModelItemType`), `ItemGUID`, `XmlID`, `Role` (`TModelItemRole`) (R); `IsSelected` (RW — writing selects the item in its former and fails for an item outside a former); `ExtensionId` (RW — the extension of the `model_former_items` group that has added the item; Properties of the item asks it to edit the item first); `DisplayCaption` (R — the text the job assignment tree shows for the item: for an item made from one geometry node it is built from the names the geometry tree shows, `ICamIpcGeometryTreeNode.DisplayName`; a group item of several geometry nodes shows its own `Caption`); `Clear()`. `ICamApiModelItem.ClassName` has no IPC counterpart. Helpers (`ModelItemHelper`): `IsSelected()`, `SetIsSelected(value)`, `ExtensionId()`, `SetExtensionId(value)`; read the other properties through `Invoke`.
 
 The typed interfaces of an item are reached by casting it (`itemCom.AsInstanceOf<ICamIpcHoleModelItem>()`):
 
@@ -360,7 +382,7 @@ The typed interfaces of an item are reached by casting it (`itemCom.AsInstanceOf
 | `ICamIpcLevelModelItem` | `Stock` (RW), `LevelType` (R). Helper `LevelModelItemHelper` |
 | `ICamIpcJobZoneModelItem` / `ICamIpcRestrictedZoneModelItem` | `Stock`, `ContactMode`, `AlternateFromSide` / `Stock` |
 | `ICamIpcCurve2DModelItem` | `Stock`, `IsLeft`, `IsInverted`, `WithReturn`, `Compensated` (RW; `Compensation` is a legacy alias); `StartLimit`, `EndLimit`, `StartPoint`, `IsStartPointFixed` (R); `SetStartLimit(Point, ctx)`, `SetEndLimit(Point, ctx)`, `SetStartPoint(Point, ctx)`, `ResetStartPoint(ctx)`, `GetUntrimmedCurve(ctx)`, `GetTrimmedCurve(ctx)` (`ICamIpcCurve*`). Helper `Curve2DModelItemHelper` |
-| `ICamIpcCurve2DModelItemWithBridges` / `ICamIpcCurveBridgeModelItem` | Bridges (tabs) of a 2D curve: `BridgesCount`, `GetBridge`, `AddBridge(Position)`, `DeleteBridge`, `ClearBridges`, `InverseBridges` / `Position`, size and height. Helpers `Curve2DModelItemWithBridgesHelper`, `CurveBridgeModelItemHelper` |
+| `ICamIpcCurve2DModelItemWithBridges` / `ICamIpcCurveBridgeModelItem` | Bridges (tabs) of a 2D curve: `BridgesCount`, `GetBridge`, `AddBridge(Position)`, `DeleteBridge`, `ClearBridges`, `InverseBridges` / `Position`, `SetSizeIsDefault` / `GetSizeIsDefault`, `SetSize(Mode, Value)` / `GetSize`, `SetHeightIsDefault` / `GetHeightIsDefault`, `SetHeight(Mode, Value)` / `GetHeight`, `IsInvalid` — as in CAMAPI ([bridges](../api/nc-simulation.md#icamapimodelformerwithcurve2d)). Helpers `Curve2DModelItemWithBridgesHelper`, `CurveBridgeModelItemHelper` |
 | `ICamIpcCurve5DModelItem` | `Stock`, `AlternateDirection`, `AlternateFrontSide`, `UseCustomVectors`, `InterpolationMode`, `Height` (RW); `Curve` (`ICamIpcCurve5D*`), start/end point, normal, tangent, `FeedPoints` (R) |
 | `ICamIpcHoleModelItem` | `HoleLCS`, `Diameter`, `TopLevel`, `TopLevelMode`, `BottomLevel`, `BottomLevelMode`, `DrillTipLength`, `DrillTipCompensation`, `AxisInverted` (RW); `Thread` (R, `ICamIpcHoleThread*`). No helper class for the hole itself; `HoleThreadHelper.Thread()` reads its thread |
 | `ICamIpcHoleThread` | The thread of a hole, as `ICamApiHoleThread` ([thread of a hole](../api/nc-simulation.md#icamapimodelformerwithholes)) with the same rules and errors of the setters: `Source`, `IsExternal`, `MajorDiameter`, `MinorDiameter`, `PitchSource`, `Pitch`, `ThreadsPerUnit`, `StartCount`, `IsLeftHand`, `IsTapered`, `TaperAngle`, `Designation` (RW, no context); `ApplyLibraryThread(Thread)` takes an `ICamIpcThread*` from `ICamIpcThreadLibrary.GetThreads` ([tools-machine.md](tools-machine.md)). Helper `HoleThreadHelper` (`Source()` / `SetSource(value)` …, `ApplyLibraryThread(libraryThreadCom)`) |
@@ -373,6 +395,8 @@ The typed interfaces of an item are reached by casting it (`itemCom.AsInstanceOf
 | `ICamIpcLcsModelItem` | Coordinate system of an item that has its own (boxes, cylinders, turn workpiece …): `LCS` (R, global), `GetLcsName()`, `SetLcsCustom(Matrix)`, `SetLcsName(Name)`. Helper `itemCom.AsLcs()` (null wrapper for other items) |
 | `ICamIpcTwoPointsModelItem` | Two points that span a box or a cylinder item — see below. Helper `itemCom.AsTwoPoints()` |
 | `ICamIpcGeometryGroupModelItem` | Item made of geometry items, one per object of the geometry model: `SubItemCount` (R), `GetSubItem(Index, ctx)` (its `Caption` is the full name of the geometry object), `RemoveSubItem(Index, ctx)`. Helper `itemCom.AsGeometryGroup()` |
+
+**Not available over IPC** (CAMAPI item and former interfaces without an `ICamIpc…` counterpart): the generic geometry items `ICamApiFaceModelItem`, `ICamApiFacesArrayModelItem`, `ICamApiMeshesArrayModelItem`, `ICamApiCurveModelItem`, `ICamApiCurvesArrayModelItem`, `ICamApiPointModelItem`, `ICamApiLineModelItem`, `ICamApiCoordinateItem`, `ICamApiGeometryNodeBasedModelItem`, `ICamApiLinkModelItem`; the prism workpiece (`ICamApiModelFormerWithPrism`, `ICamApiPrismModelItem`) and the simulation result as a workpiece (`ICamApiModelFormerWithSimulationResult`).
 
 ### Identifying items — Role and LevelType
 
@@ -389,7 +413,7 @@ through `FindByFullName`.
 
 ### Specialised model former interfaces
 
-All mirror their `ICamApi*` counterparts and add `GetInstanceId()`. The helper class of each is `<interface name without ICamIpc>Helper` (for example `ModelFormerWithHolesHelper`), with methods named after the IDL members; there is none for the lathe items.
+All mirror their `ICamApi*` counterparts and add `GetInstanceId()`. The helper class of each is `<interface name without ICamIpc>Helper` (for example `ModelFormerWithHolesHelper`), with methods named after the IDL members — except that a read-only property often gets a `Get` prefix (`GetBaseSurface()`; `GetStartItem()`, `GetPickItem()`, `GetPlaceItem()`, `GetEndItem()`, `GetMoveItemCount()` of pick and place; `GetMoveItemCount()`, `GetWeldItemCount()` of point welding); there is none for the lathe items.
 
 | Interface | Methods | IPC notes |
 |-----------|---------|-----------|
@@ -410,7 +434,7 @@ All mirror their `ICamApi*` counterparts and add `GetInstanceId()`. The helper c
 | `ICamIpcModelFormerWithSharpEdge` | `AddSharpEdgeSelected()` | |
 | `ICamIpcModelFormerWithChamferFaces` | `AddChamferFacesSelected()`, `RecognizeChamfers()` | |
 | `ICamIpcModelFormerWithBaseSurface` | `BaseSurface` (R) → `ICamIpcBaseSurface` | Helper `GetBaseSurface()`. `ICamIpcBaseSurface` has the properties of `ICamApiBaseSurface`; every read of `BaseSurface` gives the same editor of the former, and setting a property changes the former at once. Helper `BaseSurfaceHelper` (`Enabled()` / `SetEnabled(value)` …, one pair per property) |
-| `ICamIpcModelFormerWithBridges` | `CreateBridgeParams()`, `GenerateBridges(Params, ctx)`, `ClearBridges(SelectedOnly, ctx)` | `ICamIpcBridgeParams` configures the tabs |
+| `ICamIpcModelFormerWithBridges` | `CreateBridgeParams()`, `GenerateBridges(Params, ctx)`, `ClearBridges(SelectedOnly, ctx)` | `ICamIpcBridgeParams` configures the tabs with the members of `ICamApiBridgeParams` (`SetScope` / `GetScope`, `SetSelectedOnly`, `SetReplaceExistingBridges`, `SetTabSizeIsDefault`, `SetTabSize`, `SetTabHeightIsDefault`, `SetTabHeight`, `SetStrategyIsQuantityPerCount`, `SetStrategyIsLinearDensity`, `SetStrategyIsAreaDensity` and their getters; see [bridges](../api/nc-simulation.md#icamapimodelformerwithcurve2d)) |
 | `ICamIpcModelFormerWithPnPItems` | `AddMoveItemBefore(Item)`, `AddMoveItemAfter(Item)`, `DeleteMovePointItem(Item)`, `ClearMovePointItems()`, `StartItem`, `PickItem`, `PlaceItem`, `EndItem`, `MoveItemCount`, `GetMoveItem(Index)` | Pick and place. The items are `ICamIpcPnPStartItem`, `ICamIpcPnPPickItem`, `ICamIpcPnPPlaceItem`, `ICamIpcPnPEndItem`, `ICamIpcPnPMoveItem`, `ICamIpcPnPClearanceItem`, as in CAMAPI except that the pick, place and move items have no `MachineConfiguration` and the place item no `WorkpieceSetup`. Helpers `ModelFormerWithPnPItemsHelper`, `PnPModelItemsHelper` |
 | `ICamIpcModelFormerWithPointWeldingItems` | `AddMoveItemBefore(Item)`, `AddMoveItemAfter(Item)`, `AddWeldItemBefore(Item)`, `AddWeldItemAfter(Item)`, `DeleteItem(Item)`, `ClearItems()`, `MoveItemCount`, `GetMoveItem(Index)`, `WeldItemCount`, `GetWeldItem(Index)`, the templates `ClearancePosType`, `ClearanceLength`, `ClearanceAngle`, `ClearanceMotionType`, `EngagePosType`, `EngageLength`, `EngageAngle`, `EngageMotionType`, `RetractPosType`, `RetractLength`, `RetractAngle`, `RetractMotionType`, `FixVX` | Point welding. `ICamIpcPointWeldingMoveItem` / `ICamIpcPointWeldingWeldItem` have no `FlipA1`, `FlipA3`, `FlipA5`. Helpers `ModelFormerWithPointWeldingItemsHelper`, `PointWeldingItemsHelper` |
 | `ICamIpcModelFormerWithReferenceToPrevious` | `AddReference(RefType)` → `ICamIpcModelItemReference` (`RefType()`, `Stock`), `AddEmptyWorkpiece()` → `ICamIpcEmptyWorkpieceModelItem` (`Stock`) | No status over IPC (CAMAPI has `out TResultStatus`). Item helpers `ModelItemReferenceHelper` (`RefType()`, `GetStock()` / `SetStock(value)`), `EmptyWorkpieceModelItemHelper` (`GetStock()` / `SetStock(value)`) |
@@ -440,7 +464,7 @@ Item interfaces of the primitives (cast an item to them):
 |---|---|---|
 | `ICamIpcBoxPrimitiveModelItem` | `XMinStock`, `XMaxStock`, `YMinStock`, `YMaxStock`, `ZMinStock`, `ZMaxStock` (RW); `Stock` (deprecated, setting it does nothing); `LCS` (R), `GetLcsName()`, `SetLcsCustom(Matrix)`, `SetLcsName(Name)` | `BoxPrimitiveModelItemHelper`: `GetXMinStock()` / `SetXMinStock(value)` …, `GetLCS()`, `GetLcsName()`, `SetLcsCustom(matrix)`, `SetLcsName(name)` |
 | `ICamIpcSimpleBoxPrimitiveModelItem` | A box set by points: `CreationMethod` (`TSimpleBoxPrimitiveCreationMethod`: `sbpcmFromCenterPoint`, `sbpcmFromBottomSouthwestPoint`, `sbpcmFromFromTwoPoints`), `StartPoint`, `SecondPoint`, `Dimensions` (RW, `TST3DPoint`); `SetAsCenterPoint(Centr, dX, dY, dZ)`, `SetAsCornerPoint(Corner, dX, dY, dZ)`, `SetAsTwoPoints(P1, P2)` | `SimpleBoxPrimitiveModelItemHelper`: `GetCreationMethod()`, `GetStartPoint()`, `GetSecondPoint()`, `GetDimensions()`, their `Set…` pairs, `SetAsCenterPoint`, `SetAsCornerPoint`, `SetAsTwoPoints` |
-| `ICamIpcBoxLinkPrimitiveModelItem`, `ICamIpcGeomModelBoxPrimitiveModelItem` | Only `GetInstanceId()` | — |
+| `ICamIpcBoxLinkPrimitiveModelItem`, `ICamIpcGeomModelBoxPrimitiveModelItem` | Only `GetInstanceId()` | None with methods (`GeomModelBoxPrimitiveModelItemHelper` is empty) |
 | `ICamIpcCylinderPrimitiveModelItem` | `Radius` (R), `Axis` (`TCylinderAxisType`: `caXAxis`, `caYAxis`, `caZAxis`), `HMinStock`, `HMaxStock`, `RadStock`, `CenterIsCenterOfBox`, `IsCircumscribedAroundBox` (RW). **No LCS members** over IPC (CAMAPI has them) — use `AsLcs()` | `CylinderPrimitiveModelItemHelper`: `GetRadius()`, `GetAxis()`, `GetHMinStock()` …; `GetWithHole()`, `GetHoleRadius()`, `GetHoleRadStock()` and setters cast to the hole interface |
 | `ICamIpcHoleCylinderPrimitiveModelItem` | `WithHole`, `HoleRadius`, `HoleRadStock` (RW) — the hole of a cylinder (tube). `HoleRadius` is computed from the geometry: setting it does nothing (the helper setter is marked obsolete) | `HoleCylinderPrimitiveModelItemHelper` |
 | `ICamIpcSimpleCylinderPrimitiveModelItem` | A cylinder from a center point: `CenterPoint` (`TST3DPoint`), `Radius`, `HMin`, `HMax` (RW) | `SimpleCylinderPrimitiveModelItemHelper`: `GetCenterPoint()`, `GetRadius()`, `GetHMin()`, `GetHMax()` and their `Set…` pairs |
@@ -592,8 +616,9 @@ Differences from CAMAPI:
 
 - `SetActiveCycle(CycleType, ctx)` takes a context. `ActiveCycle` returns the marker interface `ICamIpcLatheCycle` (only `GetInstanceId()`); cast it to the cycle interface of the active type: `ICamIpcLatheCycleProfile`, `ICamIpcLatheCycleOffsetRoughing`, `ICamIpcLatheCycleOffsetLegacy`, `ICamIpcLatheCycleRoughingAdvanced`, `ICamIpcLatheCycleRoughing`, `ICamIpcLatheCycleZigzag`, `ICamIpcLatheCycleZigzagToolpath`, `ICamIpcLatheCycleChipBreakingDwell`, `ICamIpcLatheCycleGroove`, `ICamIpcLatheCycleGrooveBackOff`, `ICamIpcLatheCycleThread`, `ICamIpcLatheCycleShapeThread`.
 - The CAMAPI record properties (`TLatheStockAllowance`, `TLatheStartPoint`, `TLatheCheckWorkpiece`, `TLatheChipBreaking`, `TLatheApproach`, `TLatheLeadParameters`, …) are `Set…` / `Get…` procedures with the record fields as separate parameters, without a context: `SetRoughStock(Radial, Axial, Profile)` / `GetRoughStock(out Radial, out Axial, out Profile)`, `SetStartPoint` / `GetStartPoint`, `SetCheckWorkpiece` / `GetCheckWorkpiece`, `SetChipBreaking` / `GetChipBreaking`, `SetFinishPassStock` / `GetFinishPassStock`, `SetApproach` / `GetApproach`, `SetEngage` / `GetEngage`, `SetRetract` / `GetRetract`, `SetCompensOnCut` / `SetCompensOffCut` and their getters.
-- The tagged-union pairs (`GetRoughStepIsDistance(out Value, ctx)` / `SetRoughStepIsDistance(Value, ctx)` and the like, `GetIsToolAnglesFlat(ctx, out BackClearanceAngle)` / `SetToolAnglesFlat(BackClearanceAngle, ctx)` …) take a context. In the tool-angle getters of `ICamIpcLatheCycleCommon` the context comes **before** the `out` parameters.
-- `ICamIpcLatheCycleThread` gives `ThreadForm` and `ThreadSequence`, and `ICamIpcLatheCycleShapeThread` gives `ThreadForm`, `Roughing` and `Finishing`, as **JSON strings**: `SetThreadForm(Value)` / `GetThreadForm()` and so on. The fields are those of the CAMAPI records named in the IDL comments (`TLatheThreadForm`: `Lead`, `ThreadDepth`, `ThreadAngle`, `InclinationAngle`, `Chamfer`, `StartCount`, `StartAngle`; `TLatheThreadSequence`: `SequenceType`, `AngleValue`, `DepthMode`, `BaseDepth`, `FirstCutValue`, `CountValue`, `MinDepth`, `FinishCutCount`, `LastCutValue`; `TLatheShapeThreadForm`: `Lead`, `Chamfer`, `StartCount`, `StartAngle`; `TLatheShapeRoughing`: `Enabled`, `Stock`, `Direction`, `Step`, `Multilayer`; `TLatheShapeFinishing`: `Enabled`, `Step`, `Direction`).
+- The tagged-union pairs (`GetRoughStepIsDistance(out Value, ctx)` / `SetRoughStepIsDistance(Value, ctx)` and the like, `GetIsToolAnglesFlat(ctx, out BackClearanceAngle)` / `SetToolAnglesFlat(BackClearanceAngle, ctx)` …) take a context. In the tool-angle getters of `ICamIpcLatheCycleCommon` the context comes **before** the `out` parameters. The variants without a value take only the context: `GetIsToolAnglesOff(ctx)` / `SetToolAnglesOff(ctx)`, the same for `WithoutPlunge` and `Groove` (CAMAPI passes the record `TLatheToolAnglesOff` … there), `GetTraversalFeedIsRapid(ctx)` / `SetTraversalFeedIsRapid(ctx)`, `GetDwellIsOff(ctx)` / `SetDwellIsOff(ctx)`.
+- The record parameters keep the IPC names of the IDL, which are not always the record field names: `SetRoughStock(Radial, Axial, Profile)` for `RadialValue`, `AxialValue`, `ProfileValue`, `SetStartPoint(Radial, Axial)` for `RadialIncrement`, `AxialIncrement`. `SetCheckWorkpiece` has a different parameter list on each cycle, after its record (`TLatheCheckWorkpiece`, `TLatheRoughingCheckWorkpiece`, `TLatheGrooveCheckWorkpiece`).
+- `ICamIpcLatheCycleThread` and `ICamIpcLatheCycleShapeThread` have `ClearanceStock` (RW, no context), as in CAMAPI. They give `ThreadForm` and `ThreadSequence` (thread), `ThreadForm`, `Roughing` and `Finishing` (shape thread) as **JSON strings**: `SetThreadForm(Value)` / `GetThreadForm()` and so on. The fields are those of the CAMAPI records named in the IDL comments (`TLatheThreadForm`: `Lead`, `ThreadDepth`, `ThreadAngle`, `InclinationAngle`, `Chamfer`, `StartCount`, `StartAngle`; `TLatheThreadSequence`: `SequenceType`, `AngleValue`, `DepthMode`, `BaseDepth`, `FirstCutValue`, `CountValue`, `MinDepth`, `FinishCutCount`, `LastCutValue`; `TLatheShapeThreadForm`: `Lead`, `Chamfer`, `StartCount`, `StartAngle`; `TLatheShapeRoughing`: `Enabled`, `Stock`, `Direction`, `Step`, `Multilayer`; `TLatheShapeFinishing`: `Enabled`, `Step`, `Direction`).
 
 ---
 

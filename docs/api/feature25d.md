@@ -113,7 +113,8 @@ Call `GetFeaturesByType` on the main thread only: there the list is checked agai
 | `IsIncomplete()` | `bool` | Some level is an assumption (see `Assumption`) |
 | `IsAmbiguous()` | `bool` | The views of the drawing disagree about some level |
 | `GetCallout()` | `ComWrapper<ICamApiPmiCallout>` | Summary of the callouts of the feature as the drawing analysis resolved them: the thread (an assumed one too, without a designation on the drawing — see `Assumption`), the screw, the depth, through, counterbore, countersink, chamfer, the diameter with its fit; values as written. The thread is `ICamApiPmiThreadDesignation` on the same object (`AsPmiThreadDesignation()`). The annotations it is made from are `Pmi`. Null wrapper when the drawing gives nothing; the outer contour of the part gives only its chamfer |
-| `ThreadLength()` | `double` | Length of the thread from the entry along Z by the drawing geometry; 0 — no thread, or it goes the full depth |
+| `ThreadStart()` | `double` | Depth from the entry along Z where the thread begins: the thread is on a lower step of the hole, the steps above it are wider than the thread (a counterbore, a clearance hole above a slit across the hole). 0 — from the entry, or no thread |
+| `ThreadLength()` | `double` | Length of the thread along Z by the drawing geometry, from its start (`ThreadStart`); 0 — no thread, or it goes to the bottom |
 | `LevelCount()` | `int` | Levels from the top, heights decrease; the section of level `i` lies between levels `i` and `i+1` |
 | `GetLevel(index)` | `ComWrapper<ICamApi25DLevel>` | Level `index` |
 | `PlaceCount()` | `int` | Members of the feature: an array (`4X…`); one member — a single feature |
@@ -130,6 +131,8 @@ Call `GetFeaturesByType` on the main thread only: there the list is checked agai
 | `DiffersFromDrawing()` | `bool` | An edit of the feature is kept against the drawing: a level the drawing defines differently, the curves of an added feature changed (see `Assumption`) |
 
 The callout summary is an `ICamApiPmiCallout` on an object of its own, without `ICamApiPmi`; read it with the helpers of [pmi.md §5](pmi.md#5-parsed-callouts-values-and-thread-designations) (`using CAMAPI.DotnetHelper.PmiParsed;`).
+
+The thread of a hole begins `ThreadStart` deep from the entry along Z and goes on for `ThreadLength`; `ThreadLength` 0 — to the bottom. Whether there is a thread at all, and which, is in the callout summary (`GetCallout()`, its `ICamApiPmiThreadDesignation`).
 
 ### Array members
 

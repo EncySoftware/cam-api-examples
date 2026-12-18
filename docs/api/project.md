@@ -14,6 +14,8 @@ Covered elsewhere:
   handler) — [entry-points.md](entry-points.md).
 - CLData stream interception (`IExtensionGeomCLDataConverter`) and the toolpath receivers —
   [nc-simulation.md](nc-simulation.md).
+- Following and cancelling long works (the toolpath calculation, the material removal calculation) —
+  [running-works.md](running-works.md).
 
 ---
 
@@ -23,6 +25,7 @@ Covered elsewhere:
 2. [ICamApiTechnologist](#icamapitechnologist)
 3. [ICamApiOperationCatalog — "New operation" window catalogs](#icamapioperationcatalog--new-operation-window-catalogs)
 4. [ICamApiTechOperation](#icamapitechoperation)
+   - [Material removal graph — ICamApiVolumeRemovalGraph](#material-removal-graph--icamapivolumeremovalgraph)
 5. [ICamApiTechOperationIterator](#icamapitechoperationiterator)
 6. [ICamApiTechOperationType / ICamApiTechOperationTypeIterator](#icamapitechoperationtype--icamapitechoperationtypeiterator)
 7. [ICamApiPart](#icamapipart)
@@ -242,8 +245,8 @@ using var technologistCom = projectCom.Technologist();
 | `technologistCom.DeletePartStage(partIdx, stageIdx, includingNext)` | `void` | Remove a part from the setup stage; `includingNext = true` also removes it from all stages after that one |
 | `technologistCom.DeleteSetupStage(stageIndex)` | `void` | Remove a setup stage — only possible when there are no parts inside |
 | `technologistCom.GetPartStageOperation(partIndex, stageIndex)` | `ComWrapper<ICamApiTechOperation>` | The operation-tree node of a part/stage combination (the part-stage object also implements `ICamApiTechOperation`); null wrapper if the combination does not exist |
-| `technologistCom.CalculateToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpath of the current operation |
-| `technologistCom.CalculateAllOperationsToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpaths of all operations of the project |
+| `technologistCom.CalculateToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpath of the current operation. Throws while a toolpath calculation runs, in a `ToolpathCalculated` handler too — see [Toolpath calculation as a running work](#toolpath-calculation-as-a-running-work) |
+| `technologistCom.CalculateAllOperationsToolpath(calcLinksBetweenOperations)` | `void` | Calculate toolpaths of all operations of the project. Throws while a toolpath calculation runs, in a `ToolpathCalculated` handler too |
 | `technologistCom.ResetToolpath()` | `void` | Reset toolpath of the current operation |
 | `technologistCom.ResetAllOperationsToolpath()` | `void` | Reset toolpaths of all operations |
 | `technologistCom.ResetToolpathLocked()` / `SetResetToolpathLocked(value)` | `bool` / `void` | Application-wide toolpath reset lock — see [below](#toolpath-reset-lock) |
@@ -267,6 +270,21 @@ The lock is **application-wide, not per operation**, and is persisted between se
 
 It supersedes `ICamApiTechOperation.ResetToolpathLocked`, which is obsolete: its getter reports
 this same value and its setter does nothing.
+
+### Toolpath calculation as a running work
+
+`CalculateToolpath` and `CalculateAllOperationsToolpath` fail (`rsError`, the helpers throw) while a
+toolpath calculation runs — also when called from a
+`ToolpathCalculated` handler. The calculation is a work of the kind `"ToolpathCalculation"`
+(`RunningWorkKind.ToolpathCalculation`) of `ICamApiRunningWorkManager`: follow it there and cancel it
+from another thread with its `CancellationToken` — see [running-works.md](running-works.md).
+
+A work of that kind also answers `ICamApiToolpathCalculationWork` (IDL library `CAMAPI.Technologist`):
+
+| Helper method | Returns | Description |
+|---|---|---|
+| `workCom.AsToolpathCalculationWork()` (`RunningWorkHelper`) | `ComWrapper<ICamApiToolpathCalculationWork>` | The running work seen as a toolpath calculation |
+| `calcWorkCom.GetOperationIds()` (`ToolpathCalculationWorkHelper`) | `ComWrapper<IListString>` | Identifiers of the operations of the calculation: of a top level work, the operations it calculates in their order; of a nested work, its one operation. The operations being calculated now are the running nested works. Whether an operation is calculated, tell `ICamApiTechOperation.Calculated` and `IsError` |
 
 ### Technologist events
 
@@ -510,6 +528,7 @@ status flags, model formers, approach/retract rules, and more.
 | `operationCom.GetUserParameters()` | `ComWrapper<ICamApiUserParametersList>` | Header/tail template parameters — see [User parameters](#user-parameters) |
 | `operationCom.RevertToCalculatedInputs()` and related | | See [Reverting to the calculated inputs](#reverting-to-the-calculated-inputs) |
 | `operationCom.GetRedundantAxesOptimizer()` | `ComWrapper<ICamApiRedundantAxesOptimizer>` | See [Redundant axes optimizer](#redundant-axes-optimizer--icamapiredundantaxesoptimizer) |
+| `operationCom.GetVolumeRemovalGraph()` | `ComWrapper<ICamApiVolumeRemovalGraph>` | Material removal along the operation time: removed volume, feed, spindle speed, power and torque. Throws for a group of operations — see [Material removal graph](#material-removal-graph--icamapivolumeremovalgraph) |
 | `operationCom.AsWithGCode()` | `ComWrapper<ICamApiTechOperationWithGCode>` | G-code based operations only — see [below](#g-code-based-operations--icamapitechoperationwithgcode) |
 | `RegisterHandler(handlerIdent, handler, events, out status)` / `UnregisterHandler(handlerIdent, out status)` | | Operation events; no helpers — see [Operation events](#operation-events) |
 | `GetOperationDefaults()` | `string` | JSON path→value map of defaults the operation materialised at creation that diverge from the schema/formula default (empty when none). No helper — `operationCom.Invoke(op => op.GetOperationDefaults())` |
@@ -809,6 +828,10 @@ var s = opCom.GetStocks();           // TCamApiTechOperationStocks
 
 Per-axis stocks exist for operations such as turning and waterline; for turning, `Profile` is the
 profile allowance.
+
+`VolumeRemovalRate` is one figure for the whole operation. The removal along the operation time —
+interval by interval, with feed, spindle speed, power and torque — is the
+[material removal graph](#material-removal-graph--icamapivolumeremovalgraph).
 
 ### MCD tree (machine-side CLData)
 
@@ -1163,6 +1186,131 @@ for (int a = 0; a < optimizerCom.GetAxisCount(); a++)
         var point = graphCom.GetPoint(i);
         Console.WriteLine($"{axisName}: {point.Length} mm -> {point.AxisValue}");
     }
+}
+```
+
+### Material removal graph — ICamApiVolumeRemovalGraph
+
+The material removal of an operation along its time: how much stock each stretch of the toolpath
+removes, at what feed and spindle speed, and the spindle power and torque — the data of the removal
+rate and power graphs of the axes map, without the window. Obtained with
+`operationCom.GetVolumeRemovalGraph()` (IDL `GetVolumeRemovalGraph(out ResultStatus)`); a group of
+operations has no graph — `ResultStatus` is set to an error, the helper throws. The intervals come as a data file
+opened by `OpenData`; the .NET helper class `VolumeRemovalData` reads it.
+
+| Helper method (`VolumeRemovalGraphHelper`) | Returns | Description |
+|---|---|---|
+| `graphCom.Calculate()` | `void` | Calculate the material removal of the operation along its toolpath, unless the graph of the operation is calculated already — then it returns at once. **Synchronous**: returns when the calculation is over. Throws when the operation is deleted or has no toolpath, a toolpath calculation or a simulation is running, the calculation fails or is cancelled. IDL `Calculate(out ResultStatus)` |
+| `graphCom.TryCalculate()` | `TResultStatus` | The same; the error comes in the returned status instead of an exception |
+| `graphCom.Revision()` | `long` | Number of the current data of the graph, never repeated in the session; `0` when the graph is not calculated or the project has no initial workpiece. IDL property `Revision` (`int64`) |
+| `graphCom.UntimedVolume()` | `double` | Volume removed by moves that take no time on the toolpath, cm³. IDL property `UntimedVolume` |
+| `graphCom.NoInitialWorkpiece()` | `bool` | The project has no initial workpiece: `Calculate` succeeds and the data have no intervals. Known after `Calculate`, while the revision stays the same; `false` otherwise. IDL property `NoInitialWorkpiece` |
+| `graphCom.OpenData()` | `System.IO.Stream` | The data of the current revision as a read-only stream. It stays readable while it is held (not disposed), even when the graph is calculated again. Throws when the graph is not calculated. IDL `OpenData(out ResultStatus)` → `IStream` |
+| `graphCom.ReadData()` | `VolumeRemovalData` | `OpenData` and `VolumeRemovalData.Read` in one call |
+
+**Calculation as a running work.** `Calculate` is a work of the kind `"VolumeRemovalCalculation"`
+(`RunningWorkKind.VolumeRemovalCalculation`) of `ICamApiRunningWorkManager`: cancel it from another
+thread with its `CancellationToken`, and `Calculate` fails as cancelled. See
+[running-works.md](running-works.md).
+
+**Revision.** It changes when the removal is calculated again. `Calculate` also gives a new revision
+without calculating the removal again when the times of the toolpath nodes have changed (a wait at a
+sync point). Data opened before keep their own revision.
+
+**Untimed volume.** A move that takes no time on the toolpath — a working move with a feed per
+revolution and no spindle speed, as in an operation calculated without links — removes volume that is
+in no interval. `UntimedVolume` reports it, known after `Calculate` while the revision stays the same,
+`0` otherwise; the data carry the same value as `VolumeRemovalData.UntimedVolumeCm3`.
+
+**Data format.** `OpenData` gives a file of the removal graph format, version 5:
+
+- a little-endian header with a table of sections;
+- the intervals, bound to the leaf nodes of the toolpath: start and end as a node and a fraction of it,
+  duration in minutes, volume in mm³, feed in mm/min, spindle speed;
+- the times of those nodes, counted from the operation start;
+- the spindles;
+- the power in kW and the torque in N·m of every interval, when they are known.
+
+Read it with `VolumeRemovalData` (namespace `CAMAPI.DotnetHelper`; the CAMIPC helper parses its data
+with the same class) rather than by hand: it gives the interval times in minutes from the operation
+start and the volumes in cm³.
+
+| `VolumeRemovalData` member | Type | Description |
+|---|---|---|
+| `FormatVersion` | `const uint` (`5`) | Version of the format the reader takes |
+| `Read(stream)` | `static VolumeRemovalData` | Read the data from a `Stream` to its end. Throws `InvalidDataException` when the stream is not a file of the format, is of another version or is damaged |
+| `Parse(bytes)` | `static VolumeRemovalData` | Read the data from the bytes of the file (`byte[]`); the same `InvalidDataException` |
+| `Intervals` | `IReadOnlyList<VolumeRemovalInterval>` | Intervals in the order of the operation time |
+| `UntimedVolumeCm3` | `double` | Volume removed by moves that take no time, cm³; it is in no interval |
+| `ModelStepMm` | `double` | Step of the stock model the removal was simulated with, mm |
+| `HasPower` | `bool` | The intervals carry the spindle power and torque |
+| `NoInitialWorkpiece` | `bool` | The project had no initial workpiece: there are no intervals |
+| `VolumeCm3` | `double` | Volume of all intervals, cm³ |
+
+| `VolumeRemovalInterval` member (read-only struct) | Type | Description |
+|---|---|---|
+| `StartTime` | `double` | Start, minutes from the start of the operation |
+| `EndTime` | `double` | End, minutes from the start of the operation |
+| `Duration` | `double` | Duration, minutes |
+| `VolumeCm3` | `double` | Volume removed in the interval, cm³ |
+| `FeedMmPerMin` | `double` | Feed, mm/min |
+| `Rpm` | `double` | Spindle speed, rpm |
+| `Spindle` | `string` | Spindle of the interval |
+| `IsCutting` | `bool` | The tool moves at a working feed |
+| `IsAir` | `bool` | The interval is an approach or a retract the stock simulation skipped: it removes nothing |
+| `PowerKw` | `double?` | Spindle power, kW; `null` when the graph has no power |
+| `TorqueNm` | `double?` | Spindle torque, N·m; `null` when the graph has no power |
+| `RemovalRate` | `double` | Removal rate, cm³/min: `VolumeCm3 / Duration`, `0` for an interval without duration |
+
+**Time scale.** The interval times are counted from the start of the operation.
+`ICamApiSimulator.GetOperationStartTime(operation)` gives that start in minutes on the scale of
+`SimulationCurrentTime`, so `start + interval.StartTime` is a point of the simulation; both are
+counted in the simulation work mode only — see
+[nc-simulation.md](nc-simulation.md#icamapisimulator--machining-simulation).
+
+```csharp
+using var graphCom = opCom.GetVolumeRemovalGraph();   // throws for a group of operations
+graphCom.Calculate();                                  // synchronous; at once when already calculated
+if (graphCom.NoInitialWorkpiece())
+    Console.WriteLine("No initial workpiece: the data have no intervals");
+
+VolumeRemovalData data = graphCom.ReadData();
+Console.WriteLine($"Revision {graphCom.Revision()}: {data.Intervals.Count} intervals, {data.VolumeCm3} cm3, " +
+    $"untimed {data.UntimedVolumeCm3} cm3, model step {data.ModelStepMm} mm");
+foreach (var interval in data.Intervals)
+{
+    if (interval.IsAir)
+        continue;
+    string load = data.HasPower ? $", {interval.PowerKw} kW, {interval.TorqueNm} N*m" : "";
+    Console.WriteLine($"{interval.StartTime:F3}..{interval.EndTime:F3} min: {interval.VolumeCm3} cm3, " +
+        $"{interval.RemovalRate} cm3/min, F{interval.FeedMmPerMin} S{interval.Rpm} {interval.Spindle}{load}");
+}
+
+// Data held over a recalculation
+using var stream = graphCom.OpenData();
+// ... the operation is recalculated and graphCom.Calculate() gives a new revision ...
+VolumeRemovalData held = VolumeRemovalData.Read(stream);   // still the data opened before
+
+// The intervals on the simulation time; GetOperationStartTime throws outside the simulation work mode
+using var simulatorCom = projectCom.Simulator();
+double operationStart = simulatorCom.GetOperationStartTime(opCom);
+if (data.Intervals.Count > 0)
+    simulatorCom.SetSimulationCurrentTime(operationStart + data.Intervals[0].StartTime);   // cursor at the first interval
+```
+
+Cancelling a running calculation from another thread (`applicationCom` is the application wrapper):
+
+```csharp
+using var managerCom = applicationCom.GetRunningWorkManager();
+
+// on another thread while graphCom.Calculate() runs
+using var worksCom = managerCom.GetWorks();
+foreach (var workCom in worksCom.EnumerateWorks())   // each work is disposed by the enumerator
+{
+    if (workCom.Kind() != RunningWorkKind.VolumeRemovalCalculation)
+        continue;
+    using var tokenCom = workCom.CancellationToken();
+    tokenCom.Cancel();                               // Calculate fails; TryCalculate returns rsError
 }
 ```
 

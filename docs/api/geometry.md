@@ -45,7 +45,8 @@ ICAMAPIGeomLibrary            — standalone factory: creates models, importers,
        │    │    │    ├─ ICamApiLoop           → ICamApiCoEdge → ICamApiSurfaceCurve / ICamApiEdge
        │    │    │    └─ ICamApiSurface        (NURBS form available)
        │    │    ├─ ICamApiCurveGeometryEntity → ICamApiCurve / ICamApiCurve5D
-       │    │    └─ ICamApiCSGeometryEntity    (4×4 matrix)
+       │    │    ├─ ICamApiCSGeometryEntity    (4×4 matrix)
+       │    │    └─ ICamApiPmiGeometryEntity   (PMI annotation or thread, see pmi.md)
        │    ├─ AsCadModel()   → ICadApiModel   (CAD group, see cad.md)
        │    ├─ AsNesting()    → ICamApiNesting (§20)
        │    └─ AsScadModel()  → IScadApiModel  (SCAD drawing)
@@ -127,10 +128,10 @@ Helper class: `GeometryModelHelper` in `CAMAPI.DotnetHelper` (the nesting entry 
 | `ExportSelectedToStep(fileName)` | Export selected nodes to a STEP file (experimental) |
 | `DeselectAll()` | Deselect all nodes, as a click on empty space of the view does: the view is redrawn and the change of the selection is reported, `ICamApiHandlerSelectionChanged` included |
 | `DeleteNode(nodeCom)` | Delete a node with its children. Operation job assignments and the feature finder learn of it as after the Delete button; the selection and the copy buffer change only if they hold deleted nodes. Error, nothing deleted, when the node can only be deleted together with others: a predefined node, a body edge or vertex, a part of a CAD body, an undeletable sketch curve or point, a node of an old sketch |
-| `SetVisibleByFullNames(fullNames, visible)` | Set `Visible` of every node named in the list (full names as `FindByFullName` takes them), with the same effect as setting it on each node: hiding or showing a folder does the same to the nodes under it, showing a node shows its parent folders too. The view is redrawn once for the whole list; a repeated name counts once, an empty list changes nothing. Error, nothing changed, when a name matches no node (the message lists such names). The helper takes `IEnumerable<string>` |
+| `SetVisibleByFullNames(fullNames, visible)` | Set `Visible` of every node named in the list (full names as `FindByFullName` takes them), with the same effect as setting it on each node: hiding or showing a folder does the same to the nodes under it, showing a node shows its parent folders too. The view is redrawn once for the whole list; a repeated name counts once, an empty list changes nothing. Error, nothing changed, when a name matches no node (the message lists such names) or, in the raw call, when the list is null. The helper takes `IEnumerable<string>` |
 | `GetFaceListOfSelected()` | Returns `ICamApiFaceList` of selected face nodes |
 | `AddGroup(nodeCom = null)` | Add an empty group node to the tree. The IDL argument is `Node`; the helper passes null when you omit it |
-| `AddCadGroup(name, lcs = null)` | Add a CAD-typed group (a fresh GeCAD model) under the current node; the helper defaults `lcs` to identity. The axes of the LCS must be of unit length, mutually perpendicular and right-handed within 2e-4 (axes rounded to four decimals pass) — they are then stored made exact; otherwise an error is reported and no group is created. The returned node hosts an editable `ICadApiModel` — reach it with `AsCadModel()` from CADAPI.DotnetHelper |
+| `AddCadGroup(name, lcs = null)` | Add a CAD-typed group (a fresh GeCAD model) under the current node; the helper defaults `lcs` to identity. The axes of the LCS must be of unit length, mutually perpendicular and right-handed within 2e-4 (axes rounded to four decimals pass) — they are then stored made exact; otherwise an error is reported and no group is created. `name` becomes the `DisplayName` of the new node and is not checked against its siblings; the `Name` used in full paths is generated as "Design" plus a number (a number freed by deleting a group is not given again), so find the group by the `Name` or `FullName` of the returned node. An empty `name` shows the default caption "Design" plus the same number in the interface language. The returned node hosts an editable `ICadApiModel` — reach it with `AsCadModel()` from CADAPI.DotnetHelper |
 | `AddScadDrawing(name, matrix = null, parent = null)` | Create a SCAD drawing (see [SCAD drawings](#scad-drawings) below) |
 | `CreateNesting(sourceNodeCom)` | Create a nesting of the curves under a node (§20) |
 | `RegisterHandler(ident, handler, events, out status)` | Raw only. Subscribe an event handler (currently `ICamApiHandlerSelectionChanged`); `ident` is your key for unregistering, `events` is an optional `IListString` filter of event names (empty list = every event the handler implements) |
@@ -202,7 +203,7 @@ A geometry node can hold a SCAD drawing; its editing API is `IScadApiModel` (SCA
 
 | Member | Description |
 |---|---|
-| `ICAMAPIGeometryModel.AddScadDrawing(Parent, Name, Matrix, out status)` | Create a SCAD drawing with one plane under `Parent` (null means the model root). `Matrix` is the plane's rigid local XY-to-drawing transform in model units. Preserves the selection and the active drawing/plane; does not add a SCAD Undo step. Returns the new node. Helpers: `modelCom.AddScadDrawing(name, matrix = null, parent = null)` (identity when `matrix` is null; throws) and `TryAddScadDrawing(name, matrix, parent, out status)` |
+| `ICAMAPIGeometryModel.AddScadDrawing(Parent, Name, Matrix, out status)` | Create a SCAD drawing with one plane under `Parent` (null means the model root). `Matrix` is the plane's rigid local XY-to-drawing transform in model units. Preserves the selection and the active drawing/plane; does not add a SCAD Undo step. `Name` becomes the `DisplayName` of the new node and is not checked against its siblings; the `Name` of the node, used in full paths, is generated as "Sketch" plus a number. Returns the new node. Helpers: `modelCom.AddScadDrawing(name, matrix = null, parent = null)` (identity when `matrix` is null; throws) and `TryAddScadDrawing(name, matrix, parent, out status)` |
 | `ICAMAPIGeometryTreeNode.AsScadModel(out status)` | Raw only. The SCAD model of an existing drawing node. Ordinary nodes return null with a successful status; an unavailable SCAD bridge/core returns an error. Call on the application main thread |
 | `ICAMAPIGeometryTreeNode.GetDrawingFolder()` | Folder where the Import button of the geometry panel puts a new drawing when this node is the active one (§4) |
 | `ICAMAPIGeometryImporter.ImportDxfAsDrawing(...)` | Import a DXF file as a new SCAD drawing (§12) |
@@ -224,7 +225,7 @@ Each node in the geometry tree exposes parent/child/sibling links, forming a cla
 | Property | Type | Access | Helper | Description |
 |---|---|---|---|---|
 | `Name` | `string` | R | `Name()` | Identifier the node was imported or created with; renaming does not change it |
-| `DisplayName` | `string` | R | `DisplayName()` | Name as the user sees it in the geometry tree — what renaming changes. Equal to `Name` while the node has never been renamed |
+| `DisplayName` | `string` | R | `DisplayName()` | Name as the user sees it in the geometry tree — what renaming changes. A node that has never been renamed may still show other text than `Name`: nodes ENCY generates have an English `Name` and show it in the language of the interface, IGES curves are named by their number ("7") and show "Curve7", and CAD groups and drawings added through this API show the name the client passed |
 | `FullName` | `string` | R | `FullName()` | Full name of the node — the key `FindByFullName`, `SetVisibleByFullNames` and the selection event use |
 | `Selected` | `bool` | R/W | `Selected()` / `SetSelected(v)` | Selection state. Setting it acts as selecting the node in the window: the view is redrawn and the change of the selection is reported, `ICamApiHandlerSelectionChanged` included |
 | `Visible` | `bool` | R/W | `Visible()` / `SetVisible(v)` | Visibility state |
@@ -237,7 +238,7 @@ Each node in the geometry tree exposes parent/child/sibling links, forming a cla
 
 | Method (helper) | Description |
 |---|---|
-| `SetDisplayName(value)` | Rename the node, the same way the name field of the geometry properties panel does. The name must be unique among the siblings of the node, otherwise the rename is refused with an error (the helper throws) |
+| `SetDisplayName(value)` | Rename the node, the same way the name field of the geometry properties panel does. The node then shows this text in every language of the interface; `Name` does not change. The name must be unique among the siblings of the node, otherwise the rename is refused with an error (the helper throws) |
 | `MoveTo(targetFolderCom, asCopy = false)` | Move the node into another folder of the same model tree, as dragging it in the model tree does, or copy it there with its whole sub-tree when `asCopy` is true, as Ctrl+C / Ctrl+V do. Returns the moved node or its copy, which becomes the last child of the target folder; a copied CAD group stays an editable CAD model. Fails when the target is not a folder or is the node itself or one of its children; a move also fails when the node is a predefined folder or the target already holds it, a copy when the node cannot be copied |
 | `GetDrawingFolder()` | Folder where the Import button of the geometry panel puts a new drawing when this node is the active one: this node when it is a folder, otherwise its nearest parent folder. A node inside a CAD model or a sketch first leaves that subtree, because the subtree is rebuilt from its source. With no folder above, the model root. Pass it to `ImportDxfAsDrawing` (§12) |
 | `AsCadModel()` | CADAPI.DotnetHelper: CAD content of a CAD-typed node (below) |
@@ -1396,7 +1397,7 @@ created `ICAMAPIGeometryTreeNode` (dispose it); the `Start*` methods return a bu
 |---|---|
 | `AddPoint(x, y, z)` | A single point |
 | `AddLine(p1, p2)` | A line segment between two `TST3DPoint` |
-| `AddNormalLine(origin, endPoint)` | A "normal line" anchored at `origin`, ending at `endPoint` |
+| `AddNormalLine(origin, endPoint)` | A "normal line" anchored at `origin`, ending at `endPoint` — the line of the Normal toolbar button, meant to be drawn along a surface normal and shown differently from a plain line |
 | `StartPolyline()` | Begins a polyline — returns an `ICamApiSpatialCurveBuilder` |
 | `StartSpline()` | Begins a smooth spline through the knots — returns an `ICamApiSpatialCurveBuilder` |
 | `StartPlanarCurve(startPoint, lcs)` | Begins a planar curve of lines and arcs — returns an `ICamApiPlanarCurveBuilder` (below). Always takes its CS explicitly; `TargetCS` is ignored |
@@ -1483,7 +1484,7 @@ is closed when its last segment ends at the start point. Helper class: `PlanarCu
 |---|---|
 | `LineTo(endPoint)` | Line segment from the current point to `endPoint`, which must differ from the current point |
 | `ArcTo(endPoint, center, counterClockwise)` | Circular arc from the current point to `endPoint` around `center`, counterclockwise around Z of the builder CS when `counterClockwise` is true. The radius is the distance from `center` to the current point; `endPoint` must lie on that circle and differ from the current point |
-| `AddCircle(center, counterClockwise)` | Full circle around `center` from the current point back to it |
+| `AddCircle(center, counterClockwise)` | Full circle around `center` from the current point back to it, counterclockwise around Z of the builder CS when `counterClockwise` is true |
 | `Finish()` | Commit the segments (at least one is required); returns the new node. The builder is exhausted afterwards — further calls return an error |
 | `TryLineTo`, `TryArcTo`, `TryAddCircle`, `TryFinish` | Non-throwing variants with an extra `out TResultStatus` |
 

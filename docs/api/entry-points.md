@@ -424,6 +424,9 @@ same name for each (`Name()`, `ModulePath()`, `LicenseStatus()`, …):
 | `LicenseStatus` | `TExtensionLicenseStatus` — result of checking the `*.license` sidecar (see [Enumerations](#enumerations)) |
 | `PackageId`, `ExtensionName` | Package id and extension name in the extension store, from the `*.license` sidecar; empty without a sidecar or before the check |
 | `AvailableVersions` | `ICamApiExtensionVersionList*` — see [Versions in the extension store](#versions-in-the-extension-store) |
+| `EntitlementStatus` | `TExtensionEntitlementStatus` — verdict of the protection subsystem on the license container of the library at its last check; `esGranted` when the library requires no license, or its right was not asked or not checked yet (see [TExtensionEntitlementStatus](#textensionentitlementstatus)) |
+| `EntitlementCode` | Code the protection subsystem rejected the license file of the container with, when `EntitlementStatus` is `esRejected`; 0 otherwise |
+| `EntitlementExpiresAt` | Date the license of the container ends or ended on, as an OLE date, from the last check: the end of the right for `esGranted`, the date it ran out for `esExpired`; 0 otherwise or when the license has no end. The helper `EntitlementExpiresAt()` returns a `DateTime?`, `null` for 0 |
 
 #### `GetPendingDeletionLibraries`
 
@@ -649,7 +652,7 @@ if (!loggerCom.IsNull)
 
 #### `ApiVersion`
 
-Returns the version string of the CAMAPI SDK against which the extension manager was built.
+Returns the version of the CAMAPI SDK, which includes all the interfaces.
 
 ```csharp
 string version = managerCom.ApiVersion();
@@ -1368,23 +1371,29 @@ whenever it is loaded into ENCY, by the extension manager or by any other code �
 
 Verdict on the license container of a paid extension, given by `IExtensionEntitlementProvider` —
 an interface the host application, which owns the protection subsystem, implements and hands to the
-extension manager (the manager itself knows nothing about license containers). No `IExtensionManager`
-member returns it.
+extension manager (the manager itself knows nothing about license containers). The verdict of the last
+check of a library is `IExtensionLibraryInfo.EntitlementStatus`, with `EntitlementCode` and
+`EntitlementExpiresAt` ([IExtensionLibraryInfo](#getlibrariesinfo)).
 
 | Value | Meaning |
 |---|---|
 | `esGranted` (0) | A valid license of the container is activated on this computer |
 | `esNoLicense` (1) | No license of the container is activated on this computer, or none of them fits this ENCY |
 | `esExpired` (2) | A license of the container is activated on this computer, but its term is over |
+| `esRejected` (3) | A license file of the container is on this computer, but the protection subsystem does not accept it for this ENCY. Of the checks of `IExtensionEntitlementProvider`, only `CheckContainerWithCode` tells it from `esNoLicense` |
 
 `IExtensionEntitlementProvider`: `HasContainer(ContainerGuid)` → `bool` (the user may run the paid
 extension; `ContainerGuid` in `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` form, as in the `*.license`
 sidecar), `CheckContainer(ContainerGuid, out ExpiresAt)` → `TExtensionEntitlementStatus` (the same check
 with the reason of a refusal; `ExpiresAt` is an OLE date — the end of the right for `esGranted`, the date
 it ran out for `esExpired`, 0 when the license has no end or there is none; the answer follows the license
-files on disk and the calendar: a license removed or run out refuses the next call), `GetCompanyID()`
-(id of the client company the license of ENCY is issued to; 0 for a license issued before the company id
-existed, or without a license) and `GetLicenseID()` (global id of the license of ENCY; 0 without a license).
+files on disk and the calendar: a license removed or run out refuses the next call),
+`CheckContainerWithCode(ContainerGuid, out ExpiresAt, out Code)` → `TExtensionEntitlementStatus` (the same
+check as `CheckContainer`, but a license file the protection subsystem rejects is `esRejected` with the code
+of the protection subsystem in `Code`, 0 for any other answer, and `esNoLicense` means that no license file
+of the container is on this computer), `GetCompanyID()` (id of the client company the license of ENCY is
+issued to; 0 for a license issued before the company id existed, or without a license) and
+`GetLicenseID()` (global id of the license of ENCY; 0 without a license).
 
 ### TExtensionFileCompression
 

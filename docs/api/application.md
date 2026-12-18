@@ -89,7 +89,8 @@ contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 | `ImportToolsFromFile(FileNames, OperationID, out ResultStatus) → IListString*` | Imports tools from `.sc12tool` exchange files into the active project — see [Importing tools](#importing-tools) |
 | `RegisterHandler(HandlerIdent, Handler, Events, out TResultStatus)` | Registers an event handler — see [Application event handlers](#application-event-handlers) |
 | `UnregisterHandler(HandlerIdent, out TResultStatus)` | Removes an event handler |
-| `AskCamAgent(message, interruptOnError, timeoutMs, out ret) → string` | Sends a free-text instruction to the paired CAM Agent and **blocks** until it finishes, returning the agent's answer — see [below](#askcamagent) |
+| `AskCamAgent(message, interruptOnError, timeoutMs, out ret) → string` | Sends a free-text instruction to the CAM Agent of this application and **blocks** until it finishes, returning the agent's answer — see [below](#askcamagent) |
+| `StartCamAgent(out ResultStatus) → integer` | Makes sure the CAM Agent of this application runs and returns the process ID of the agent — see [below](#startcamagent) |
 | `GetThemes(out ResultStatus) → ICamApiThemeList*` | Themes the user can choose in the settings — see [Themes](#themes) |
 | `SetTheme(ThemeIndex, out ResultStatus)` | Switches the theme the way the settings do — see [Themes](#themes) |
 | `GetNotificationManager(out ResultStatus) → ICamApiNotificationManager*` | Notifications under the bell and the way to show one — see [below](#icamapinotificationmanager). One object for the application. `rsError` and `null` when ENCY fails to give the manager |
@@ -98,13 +99,15 @@ contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 | `GetMachineKitManager(out ResultStatus) → ICamApiMachineKitManager*` | Opens and creates standalone `.mKit` file sessions without changing the registered libraries or the project — see [machine-kit.md](machine-kit.md). Call the manager and its file sessions on the application thread. `rsError` and `null` when ENCY fails to give the manager |
 | `GetMouseNavigationPresetManager(out ResultStatus) → ICamApiMouseNavigationPresetManager*` | Mouse navigation presets of the view and the active one — see [Mouse navigation presets](#mouse-navigation-presets). `rsError` and `null` when the application has no main window |
 | `GetRecentProjectManager(out ResultStatus) → ICamApiRecentProjectManager*` | Recent projects as the Open menu lists them — see [Recent projects](#recent-projects). One object for the application. `rsError` and `null` when ENCY fails to give the manager |
+| `GetRunningWorkManager(out ResultStatus) → ICamApiRunningWorkManager*` | Long works of ENCY: toolpath calculations, simulations, project saves, NC generations — see [running-works.md](running-works.md). One object for the application, the same as the singleton extension `"Extension.Helper.RunningWorks"` gives. `rsError` and `null` when ENCY fails to give the manager |
 | `GetPrime(out ResultStatus) → IUnknown*` | The prime window that holds the tab of this application — see [GetPrime](#getprime) |
 | `GetScadUi(out ResultStatus) → IScadApiUi*` | SCAD UI services for the application. Each call resolves the active project; drawing IDs must be reacquired after reload. Call synchronously on the application main thread |
 
 ### AskCamAgent
 
-Sends a plain-text instruction to the paired CAM Agent (a headless ENCY started with
-`--serve`) and blocks until it is done. Generated macro code calls this for the
+Sends a free-text instruction to the CAM Agent of this application and blocks until the
+agent finishes. When no agent runs for the application, a windowless one is started, as
+[`StartCamAgent`](#startcamagent) does. Generated macro code calls this for the
 `mctAskCamAgent` step, but any plugin may use it.
 
 | Parameter | Meaning |
@@ -126,6 +129,20 @@ string answer = appCom.AskCamAgent("Create a roughing operation for the top face
 
 > With `interruptOnError: false` an unreachable agent is indistinguishable from an agent that
 > answered with an empty string. Pass `true` when you need to tell those apart.
+
+### StartCamAgent
+
+`StartCamAgent(out ResultStatus) → integer` makes sure the CAM Agent of this application runs and
+returns the process ID of the agent: the agent window paired with this application, otherwise a
+windowless agent that ENCY starts and that keeps running until it exits. The agent answers over its
+own IPC server on ports 8901–8999.
+
+`rsError` and `0` when the CAM Agent is not installed, is older than its IPC server, or did not
+start it.
+
+```csharp
+int agentProcessId = appCom.StartCamAgent();   // helper, throws on rsError
+```
 
 ### Importing tools
 
@@ -219,10 +236,10 @@ The `ApplicationHelper` static class (namespace `CAMAPI.DotnetHelper`) provides 
 | `MachiningToolsManager()`, `MachinesLibrary()`, `PLMManager()`, `AttributesManager()`, `MacroManager()`, `UserTechOperationList()`, `Paths()`, `Constants()`, `MaterialRegistry()`, `UserAccount()`, `LicenseInfo()` | the properties of the same names |
 | `Theme()`, `HotkeyManager()` | `Theme`, `HotkeyManager`; return `null` in headless / kernel-only builds |
 | `LastActionIdleSeconds()`, `IsFirstRun()`, `PreviousVersion()`, `Version()` | the properties of the same names |
-| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()`, `GetRecentProjectManager()` | the methods of the same names |
+| `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()`, `GetRecentProjectManager()`, `GetRunningWorkManager()` | the methods of the same names |
 | `OpenProject(fileName, addToReOpen)`, `SaveCurrentProject(fileName)`, `ExportCurrentProject(targetFileName, overwrite)`, `CreateNewProject()`, `OpenProjectFromPLM(plmItemId, connectionId)`, `SetActiveProjectMachine(machineInfoCom)` | the methods of the same names |
 | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "")`, `ImportToolsFromFile(fileNames, operationID = "")` | return `IReadOnlyList<string>` |
-| `SetTheme(themeIndex)`, `GetNewProjectUnits()`, `SetNewProjectUnits(units)`, `AskCamAgent(message, interruptOnError, timeoutMs = 0)` | the methods of the same names |
+| `SetTheme(themeIndex)`, `GetNewProjectUnits()`, `SetNewProjectUnits(units)`, `AskCamAgent(message, interruptOnError, timeoutMs = 0)`, `StartCamAgent()` | the methods of the same names |
 | `RegisterMainWorkModeChangedHandler`, `RegisterThemeChangedHandler`, `RegisterNotificationAddedHandler`, `UnregisterHandler(handlerIdent)` | see [Subscribing through helpers](#subscribing-through-helpers) |
 | `ComponentsFramework()`, `CreateNewProjectInToolsMode(advancedTools)` | in `ToolAssembliesHelper` |
 | `GetPrime()`, `TryGetPrime(out status)` | in `CamApiApplicationHelper` of `CAMIPC.DotnetHelper` |
@@ -1580,7 +1597,7 @@ string sourcePath = builderCom.Invoke(b =>
     main.Caption = "My macro";
     main.CreateOperations = true;
     main.OutputFolder = outputFolder;
-    main.ExecuteExtensionId = "Extension.MacroRunner.Dotnet";
+    // main.ExecuteExtensionId = ...;   // id of the extension that runs the macro
 
     var lang = b.CreateLanguageSettings("dotnet", out _);
     if (lang is ICamApiMacroBuilderDotNetSettings dn)
@@ -1743,7 +1760,7 @@ the `"type"` of a command bag in `ICamApiMacroObject.GetRecordInfo`.
 | `mctSetOperationUserParam` (53) | Set a user-defined operation parameter (name / value / comment); upserts by `Name` on replay |
 | `mctDeleteOperationUserParam` (54) | Delete a user-defined operation parameter by its name; no-op if there is none |
 | `mctRecognizeFeatureByType` (55) | Same data and replay as `mctRecognizeFeature`; the row picks the feature type first, then the instance |
-| `mctAskCamAgent` (56) | Send a free-text instruction to the paired CAM Agent during playback; params: the text and an "interrupt on error" flag |
+| `mctAskCamAgent` (56) | Send a free-text instruction to the CAM Agent during playback; params: the text and an "interrupt on error" flag |
 | `mctAddFixtureFaces` (57) | Add the selected faces to the fixtures tree; no payload — the faces come from separately recorded select steps |
 | `mctAddFixtureTurn` (58) | Add a solid of revolution from the selected generatrix curves to the fixtures tree; no payload |
 | `mctAddFixtureExtrude` (59) | Extrude the selected 2D contour into a fixture prism; carries `Top`, `Bottom`, `Stock`, `ThroughHoles`, `AxisIndex` |

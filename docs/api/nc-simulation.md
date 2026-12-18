@@ -222,7 +222,8 @@ All members below have `SimulatorHelper` getters/setters (property style) unless
 | Member (helper) | Type | Description |
 |---|---|---|
 | `GoToNextError()` / `GoToPrevError()` | method | Activate the next/previous CLData command or operation that has a simulation error; if there is none, the active node is unchanged |
-| `SimulationCurrentTime` | `double` | Current simulation time in minutes from the start of the process; setting it moves the simulation cursor to that point of the toolpath |
+| `SimulationCurrentTime` | `double` | Current simulation time in minutes from the beginning of the technological process; setting it moves the simulation cursor to the corresponding point on the toolpath. Counted in the simulation work mode only — see [Simulation time and the start of an operation](#simulation-time-and-the-start-of-an-operation) |
+| `GetOperationStartTime(operationCom)` | method → `double` | Start of the operation on the scale of `SimulationCurrentTime`, minutes — see [Simulation time and the start of an operation](#simulation-time-and-the-start-of-an-operation) |
 | `SmoothSimulationEnabled` | `bool` | Paint toolpath continuously (`true`) vs. advance per block (`false`) |
 | `RapidScalePower` | `int` | Rapid-motion scale as a power of two: `0`=×1 … `7`=×128 |
 | `SimulationMethod` | `TCamApiSimulationMethod` | Engine that computes and shows the machining result |
@@ -359,6 +360,39 @@ for (int c = 0; c < simulatorCom.ChannelCount(); c++)
     if (!nodeCom.IsNull)
         Console.WriteLine($"ch{channelCom.Index()}: {nodeCom.Caption()} — {nodeCom.Info()}");
 }
+```
+
+### Simulation time and the start of an operation
+
+`SimulationCurrentTime` (helpers `SimulationCurrentTime()` / `SetSimulationCurrentTime(value)`) is the
+position of the simulation cursor on the time scale of the technological process, in minutes from its
+beginning. Setting it moves the cursor to the corresponding point on the toolpath (and raises
+`SimulatorCursorMoved`, see [Simulation events](#simulation-events)).
+
+`GetOperationStartTime(Operation, out ResultStatus)` returns the start of an operation on the same
+scale, in minutes (helper `simulatorCom.GetOperationStartTime(operationCom)`, throws on `rsError`):
+
+- The times of the operation's toolpath nodes and the intervals of its material removal graph
+  (`ICamApiVolumeRemovalGraph`, from `ICamApiTechOperation.GetVolumeRemovalGraph`, see
+  [project.md](project.md#material-removal-graph--icamapivolumeremovalgraph)) are counted from this start.
+- It follows `MultiChannelMode`: in the multi-channel mode it is the start on the channel of the
+  operation, otherwise the start in the sequential run of all channels.
+- Like `SimulationCurrentTime`, it is counted in the simulation work mode only. `ResultStatus` is an
+  error when the main work mode is not simulating (switch it with `appCom.SetMainWorkMode(TMainWorkMode.mwmSimulating)`,
+  see [application.md](application.md#tmainworkmode-enum)) and when the operation is not of the current project.
+
+```csharp
+appCom.SetMainWorkMode(TMainWorkMode.mwmSimulating);   // both values need the simulation work mode
+
+using var simulatorCom = projectCom.Simulator();
+using var technologistCom = projectCom.Technologist();
+using var operationCom = technologistCom.GetOperationById(operationId);
+
+double start = simulatorCom.GetOperationStartTime(operationCom);   // minutes
+// a time counted from the start of the operation (a node, an interval of the removal graph)
+// is start + t on the scale of SimulationCurrentTime
+simulatorCom.SetSimulationCurrentTime(start + 0.5);   // the cursor half a minute after the start of the operation
+double now = simulatorCom.SimulationCurrentTime();
 ```
 
 ### Saving the machining result
@@ -878,9 +912,9 @@ Each item can be cast to `ICamApiCurve2DModelItem` (helper `Curve2DModelItemHelp
 | `WithReturn` | bool | Use lead-in and lead-out moves |
 | `StartLimit` / `EndLimit` (R) | `TST3DPoint` | Machining limits at the start / end of the curve geometry (the markers dragged in the viewport), global coordinates. Without a set limit — the start / end of the untrimmed curve. `IsInverted` does not swap them |
 | `SetStartLimit(point)` / `SetEndLimit(point)` | method | As dragging the marker: a point near the curve trims it at its projection; a point beyond the open start extends it (straight segment on the tangent ray, otherwise a tangent arc). Resets the toolpath. Fails on a closed source curve, while the operation is calculated, and while the job assignment is edited in a form |
-| `GetUntrimmedCurve()` / `GetTrimmedCurve()` | `ICamApiCurve` | The curve the limits are applied to, and the curve after the limits (the one the toolpath follows), global coordinates, in the operation plane at the top level of the item. Fail when the operation projects curves onto a base surface |
-| `StartPoint` (R) | `TST3DPoint` | Start point of the machining on a closed curve (on an open curve it returns `StartLimit`) |
-| `IsStartPointFixed` (R) | bool | The start point is fixed by `SetStartPoint` or the "Fix start point" button; always `false` on an open curve |
+| `GetUntrimmedCurve()` / `GetTrimmedCurve()` | `ICamApiCurve` | The curve the limits are applied to, and the curve after the limits (the one the toolpath follows), global coordinates, in the operation plane at the top level of the item. The untrimmed curve is the source geometry offset by `Stock`; once the operation has a tool, also by the stock of the operation and, when `Compensated`, by the contact radius of the tool. Fail when the operation projects curves onto a base surface |
+| `StartPoint` (R) | `TST3DPoint` | Start point of the machining on a closed curve (on an open curve it returns `StartLimit`). A fixed point is returned moved along the normal of the operation plane to the plane of `GetUntrimmedCurve` (the toolpath starts at its projection onto the curve); otherwise the calculation chooses the point, and before the first calculation it is the start point of `GetUntrimmedCurve` |
+| `IsStartPointFixed` (R) | bool | The start point is fixed by `SetStartPoint` or the "Fix start point" button; always `false` on an open curve. An item added over a closed curve starts with a fixed start point: 2D contouring pins the middle of the longest segment, the knife and sawing operations its sharp corner |
 | `SetStartPoint(point)` / `ResetStartPoint()` | method | Fix / release the start point on a closed source curve; fail on an open one |
 
 Helpers throw on failure; `TrySetStartLimit`, `TrySetEndLimit`, `TrySetStartPoint`,
@@ -889,14 +923,20 @@ Helpers throw on failure; `TrySetStartLimit`, `TrySetEndLimit`, `TrySetStartPoin
 **Bridges (tabs).** A 2D curve item also answers to `ICamApiCurve2DModelItemWithBridges` (helper
 `itemCom.AsWithBridges()` on an `ICamApiModelItem` wrapper, null wrapper if not): `BridgesCount`,
 `GetBridge(i)`, `AddBridge(position)` (percent along the curve, 0..100, size/height by default),
-`DeleteBridge(i)`, `ClearBridges()`, `InverseBridges()`. A bridge is `ICamApiCurveBridgeModelItem`
-(`CurveBridgeModelItemHelper`): `Position` (0..100 % of the curve length), `SetSizeIsDefault` /
-`GetSizeIsDefault`, `SetSize(mode, value)` / `GetSize`, `SetHeightIsDefault` / `GetHeightIsDefault`,
-`SetHeight(mode, value)` / `GetHeight`, `IsInvalid`. Bridge wrappers become invalid when the curve
-replaces its bridges — take them again with `GetBridge`.
+`DeleteBridge(i)`, `ClearBridges()` (as `ClearBridges(true)` of the former for this one curve),
+`InverseBridges()` (reverses the order of the bridges and mirrors each `Position` to 100 − `Position`,
+as inverting the curve in the UI does). `GetBridge` throws for an index out of range. A bridge is
+`ICamApiCurveBridgeModelItem` (`CurveBridgeModelItemHelper`): `Position` (0..100 % of the curve
+length), `SetSizeIsDefault` / `GetSizeIsDefault`, `SetSize(mode, value)` / `GetSize`,
+`SetHeightIsDefault` / `GetHeightIsDefault`, `SetHeight(mode, value)` / `GetHeight`, `IsInvalid`
+(`true` when the bridge is geometrically invalid, for example it overlaps another bridge or the curve
+limits). Bridge wrappers become invalid when the curve replaces its bridges — take them again with
+`GetBridge`.
 
 The former mixin `ICamApiModelFormerWithBridges` (helper `mfCom.AsWithBridges()`, null wrapper if
-not) mirrors the "Add tabs" dialog: `CreateBridgeParams()` → `ICamApiBridgeParams` with defaults,
+not) mirrors the "Add tabs" dialog: `CreateBridgeParams()` → `ICamApiBridgeParams` with the defaults
+of the dialog (scope closed and unclosed, not only selected, existing bridges replaced, default tab
+size and height, strategy by count with one bridge per curve and corners avoided),
 `GenerateBridges(params)` (returns `true` if at least one curve got bridges), `ClearBridges(selectedOnly)`.
 `ICamApiBridgeParams`: `SetScope`/`GetScope`, `SetSelectedOnly`/`GetSelectedOnly`,
 `SetReplaceExistingBridges`/`GetReplaceExistingBridges`, `SetTabSizeIsDefault`/`GetTabSizeIsDefault`,
@@ -1114,7 +1154,7 @@ Notes from the IDL:
   `AddSupportedItemsSelected`; the item answers to `ICamApiWeldSeamModelItem` (helper
   `itemCom.AsWeldSeamItem()`, null wrapper if not) and also to `ICamApiCurve5DModelItem` and
   `ICamApiProjectCurveModelItem`. It holds a per-item multipass override:
-  `MultipassOverrideEnabled`, `PassesCount`, `GetPass(i)` → `(AxialOffset, SideOffset, LeanOffset)`
+  `MultipassOverrideEnabled`, `PassesCount` (passes in the override list, whether or not the override is enabled), `GetPass(i)` → `(AxialOffset, SideOffset, LeanOffset)`
   (lean in degrees), `SetPass`, `AddPass`, `DeletePass`, `ClearPasses`.
 
 Item members:
@@ -1184,9 +1224,12 @@ Helpers: `LatheContourFacingModelItemHelper` and `CommonTurningModelItemHelper` 
 `SetActiveCycle(type)` (throws), `GetActiveCycleAs<T>()` (null wrapper when the active cycle does
 not implement `T`), `GetCommon()`, `GetLeads()`, `GetOverrideFeeds()`, and on a model former
 `FirstFacingItem()` / `LastFacingItem()`, `FirstTurningItem()` / `LastTurningItem()` (null wrapper
-when none). `CommonGroovingModelItemHelper` has `GetCommon()`, `GetLeads()`, `GetOverrideFeeds()`;
-`CommonThreadingModelItemHelper` and `CommonShapeThreadingModelItemHelper` have `GetCommon()`,
-`GetLeads()` — switch their cycle with `Invoke(i => i.SetActiveCycle(type, out status))`.
+when none). `CommonGroovingModelItemHelper` has only `GetCommon()`, `GetLeads()`, `GetOverrideFeeds()`;
+`CommonThreadingModelItemHelper` and `CommonShapeThreadingModelItemHelper` have only `GetCommon()`,
+`GetLeads()`. On grooving, threading and shape-threading items switch the cycle with
+`Invoke(i => i.SetActiveCycle(type, out status))` and take the cycle object the way
+`GetActiveCycleAs<T>()` does, for example `threadCom.InvokeAndWrap(i => i.ActiveCycle as ICamApiLatheCycleThread)`
+(null wrapper when the active cycle does not implement the interface).
 
 ```csharp
 turningCom.SetActiveCycle(TLatheContourCycleType.lcctRoughing);
@@ -1222,8 +1265,10 @@ and stores the value at once; `Get<Name>Is<Variant>(out value, out status)` retu
 value when that variant is active. The cycle helpers (`LatheCycleRoughingStepHelper`, `LatheCycleZigzagGrooveStepHelper`,
 `LatheCycleGrooveHelper`, `LatheCycleGrooveBackOffHelper`, `LatheCycleZigzagToolpathHelper`,
 `LatheCycleChipBreakingDwellHelper`, `LatheCycleCommonToolAnglesHelper`,
-`LatheCycleOverrideFeedsHelper`) return `(bool IsActive, … Value)` tuples from the getters and
-throw from the setters.
+`LatheCycleOverrideFeedsHelper`) return `(bool IsActive, … Value)` tuples from the getters — `Value`
+is `double`, or `int` for the counts and `GetChipBreakingReturnIsPercent`; the tool angles return
+`(bool IsActive, TLatheToolAngles<Mode> Data)`, and the variants without a value (`GetDwellIsOff`,
+`GetTraversalFeedIsRapid`) a plain `bool` — and throw from the setters.
 
 > **Grooving side.** On `gcctGrooving` / `gcctSlotting` cycles `ICamApiLatheCycleCommon.MachiningSide`
 > does not apply: the getter always returns `lmsLeft` and the setter does nothing. Use
@@ -1270,6 +1315,13 @@ throw from the setters.
 (`LayerMachiningDirection`, `DepthType`, `CountValue`, `DepthValue`), `TLatheShapeRoughing`
 (`Enabled`, `Stock`, `Direction`, `Step`, `Multilayer`), `TLatheShapeFinishing` (`Enabled`, `Step`,
 `Direction`).
+
+Threading notes from the IDL: the default `ThreadSequence.SequenceType` is `ttseqFlank` on `tcct76`,
+`ttseqAlternateFlank` on `tcctExpanded` and `ttseqRadial` on `tcct92`; on `tcct92` (single pass) the
+sequence parameters stay readable and writable but do not affect the tool motion. In
+`TLatheThreadChamfer` the `Mode` tells which value is used (`lcmDistance` → `DistanceValue`,
+`lcmPercent` → `PercentValue`, `lcmAuto` → neither; `Angle` only when `Mode` is not `lcmAuto`); in
+`TLatheShapeMultilayer` `DepthType` does (`tsmtCount` → `CountValue`, `tsmtDepth` → `DepthValue`).
 
 ### Primitive model formers (boxes, cylinders, casting)
 
@@ -1552,7 +1604,7 @@ Narrow a found `ICamApiModelItem` with `AsInstanceOf<ICamApiBoxPrimitiveModelIte
 | `ICamApiModelFormerWithTurnWorkpiece` (`AsWithTurnWorkpiece()`) | `AddTurnWorkpiece(axis, centerIsCenterOfBox)` — a solid of revolution from the part envelope | `ICamApiTurnWorkpieceModelItem` (`TurnWorkpieceModelItem`): `Axis`, `CenterIsCenterOfBox`, `Stock` |
 | `ICamApiModelFormerWithPolygonalPrism` (`AsWithPolygonalPrism()`) | `AddPolygonalPrism(axis, center, hMin, hMax, inscribedR, sideFacetCount)` — regular polygon cross-section (hexagonal bar) | `ICamApiPolygonalPrismModelItem` (`PolygonalPrismModelItem`): `Axis`, `Center`, `HMin`, `HMax`, `InscribedR`, `SideFacetCount` (min 3, default 6), `Angle` (read; degrees, set by `SetAngle`), `Stock` |
 | `ICamApiModelFormerWithSolid` (`AsWithSolid()`) | `AddSolidSelected(sewTolerance = 0.1, stock = 0, bottomLevel = 0, useBottomLevel = false)` — the workpiece "Faces" button: sews the selected faces/meshes into one solid; throws on NaN/Infinity or a bottom level out of the selection Z range (`TryAddSolidSelected` returns the status) | `ICamApiSolidModelItem` (`SolidModelItemHelper`): `GetStock`/`SetStock`, `GetSewTolerance`/`SetSewTolerance` (> 0), `GetBottomLevel`/`SetBottomLevel`, `GetUseBottomLevel`/`SetUseBottomLevel` |
-| `ICamApiModelFormerWithPrism` (`AsWithPrism()`) | `AddPrismSelected(topLevel, bottomLevel, stock, throughHoles, axisIndex)` — the workpiece "Extrude" button: one prism per selected 2D contour; empty list when nothing was selected or all were duplicates | `ICamApiPrismModelItem` (`PrismModelItemHelper`): `GetTopLevel`/`SetTopLevel`, `GetBottomLevel`/`SetBottomLevel`, `GetStock`/`SetStock`, `GetAxisIndex`/`SetAxisIndex` |
+| `ICamApiModelFormerWithPrism` (`AsWithPrism()`) | `AddPrismSelected(topLevel, bottomLevel, stock, throughHoles, axisIndex)` — the workpiece "Extrude" button: one prism per selected 2D contour; `throughHoles` = through-hole contours are cut through the prism body; empty list when nothing was selected or all were duplicates. The helper names the 4th parameter `useCustomBottomLevel`: pass it by position | `ICamApiPrismModelItem` (`PrismModelItemHelper`): `GetTopLevel`/`SetTopLevel`, `GetBottomLevel`/`SetBottomLevel`, `GetStock`/`SetStock`, `GetAxisIndex`/`SetAxisIndex` |
 | `ICamApiModelFormerWithSimulationResult` (`AsWithSimulationResult()`) | `AddSimulationResult(fileName, out load)` — a simulation result saved to a `.camsr` file as an item named after the file; `TryAddSimulationResult` returns the status | `ICamApiModelItem` |
 
 `axisIndex` of a prism: 0 = tool axis, 1 = contour plane, 2 = X, 3 = Y, 4 = Z, 5 = custom vector.
@@ -1586,7 +1638,11 @@ Item interfaces that are queried from `ICamApiModelItem`; each has a helper with
 (writing selects or deselects the item in its model former; fails for an item that is in no model
 former's list), `ExtensionId` (id of the `model_former_items` extension that added the item — its
 `OnEdit` is asked first when the user opens the item properties; saved with the project and kept
-by a copy of the item).
+by a copy of the item), `DisplayCaption` (read-only, helper `DisplayCaption()`: the text the job
+assignment tree shows for the item — for an item made from one geometry node it is built from the
+names the geometry tree shows (`ICAMAPIGeometryTreeNode.DisplayName`), a group item of several
+geometry nodes shows its own `Caption`; only the main thread builds it, so read from another thread
+before that it is the `Caption` path or the text in the language before the last switch).
 
 ### Identifying an existing item — Role and Caption
 
@@ -1622,7 +1678,9 @@ or rebind items:
 **`Caption` is a full hierarchical geometry path** for items created from geometry (curves,
 faces, holes, …) — e.g. `"Part\Part1.igs\Face6"`. It is exactly the string
 `ICAMAPIGeometryModel.FindByFullName` accepts, and the field `ICamApiModelFormer.FindByFullName`
-matches against — so it round-trips between the geometry tree and the job assignment.
+matches against — so it round-trips between the geometry tree and the job assignment. Setting
+`Caption` of such an item rebinds it to the node at the new path. The text the user sees is
+`DisplayCaption`, not `Caption`.
 
 ```csharp
 using var geomModelCom = projectCom.CAMAPIGeomModel();

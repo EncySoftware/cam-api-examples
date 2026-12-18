@@ -29,8 +29,10 @@ rules and the helper method names are the same; this document covers only the di
   `SetSocketOrigin`; `TST3DMatrix` and `TST3DPoint` of `STTypes`). It throws `InvalidOperationException` the same
   way. The accessor `GetKit()` of a library is in `ToolAssembliesHelper`, as in CAMAPI.
 - **TExecuteContext:** every method that takes `out TResultStatus` in CAMAPI takes `[in, out] TExecuteContext*`
-  instead; the helpers create the context and check `ResultStatus` for you. The properties `FileName`,
-  `IsReadOnly`, `IsModified`, `IsClosed` and `Count` take no context.
+  (`ref TExecuteContext` in C#) instead, in the same last place: in `CreateComponentFromModel` and
+  `CreateComponentWithModel` it follows `out RecognitionStatus`. The helpers create the context and check
+  `ResultStatus` for you. The properties `FileName`, `IsReadOnly`, `IsModified`, `IsClosed` and `Count` take no
+  context. List results stay `IListString` (`CAMAPI.Generic.List`).
 - **GetInstanceId():** every interface adds `GetInstanceId(): string` for IPC routing; you do not call it.
 - **Threading:** call from any thread of your application; ENCY runs each call on its own main thread.
 - **Sources of `CopyFrom`, `ImportConnection`, `SyncConnection`:** an `ICamIpcMachineKit` opened through the same
@@ -103,7 +105,8 @@ snapshots, as in CAMAPI. The local IDs stay the same after `Save` and `OpenKit`.
 `ICamIpcComponentLibrary.GetKit(ref TExecuteContext)` (`CAMIPC.ToolAssemblies`) mirrors
 `ICamApiComponentLibrary.GetKit(out TResultStatus)`: the kit of a component library registered in ENCY, the session the
 library window and the tool search use, so they see every change at once. Read-only when the library is; not
-available for the machine kit (`MachineKit()` of `ICamIpcMachineTools`). How it differs from a kit of its own —
+available for the machine kit (helper `MachineKit()` on `ComWrapper<ICamIpcMachineTools>`, IDL
+`ICamIpcMachineTools.GetMachineKit`). How it differs from a kit of its own —
 `IsModified`, `Save`, `Reload`, `Close` — is in the
 [CAMAPI reference](../api/machine-kit.md#3-the-kit-of-a-registered-library); in short, `Reload` is not available
 for it and `Close` saves the library, as releasing the kit without `Close` does.
@@ -118,7 +121,8 @@ using CAMIPC.DotnetHelper;
 using var manager = appCom.GetMachineKitManager();
 using var frameworkCom = appCom.ComponentsFramework();
 
-// a new personal library, registered and enabled; an existing one comes from LibraryManager().Libraries()
+// a new personal library at a path that does not exist yet, registered and enabled;
+// an existing one comes from Open() of an entry of LibraryManager().Libraries()
 using var libraryCom = frameworkCom.CreateLibrary(libraryPath);
 using var kit = libraryCom.GetKit();                  // ComWrapper<ICamIpcMachineKit>
 

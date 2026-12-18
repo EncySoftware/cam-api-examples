@@ -10,7 +10,7 @@ For full property and method descriptions see the CAMAPI reference: [`docs/api/t
 
 Every IPC interface of this domain except `ICamIpcMachiningTool` and the handler interface `ICamIpcHandlerMachinesLibraryCurrentMachineChanged` carries an additional `GetInstanceId()` method that returns the opaque string handle used internally by the IPC message bus. You do not need to call this directly in typical extension code.
 
-Procedures that take an `out TResultStatus` parameter in CAMAPI are replaced in CAMIPC by a `[in, out] struct TExecuteContext*` parameter. The `TExecuteContext` carries both the error status (`ResultStatus`) and the execution settings for the IPC transport — see [connection.md](connection.md#texecutecontext).
+Procedures that take an `out TResultStatus` parameter in CAMAPI are replaced in CAMIPC by a `[in, out] struct TExecuteContext*` parameter. The `TExecuteContext` carries both the error status (`ResultStatus`) and the execution settings for the IPC transport — see [connection.md](connection.md#texecutecontext). Two exceptions: the scan and load methods of `ICamIpcMachinesLibrary` take no status at all, and the feeds and speeds calculator had no status in CAMAPI and takes no context over IPC.
 
 Further rules of this domain:
 
@@ -98,7 +98,21 @@ Exposes the same properties as `ICamApiMachiningToolInfo`:
 - `IndexOfToolID(toolId)` is **not present** in the IPC interface.
 - `GetOperationsUsingTheTool(toolId)` (and `ICamApiMachiningToolOperationsIterator`) is **not present** in the IPC interface.
 
-If you need to search by ID or iterate operations via IPC, retrieve the full list and filter client-side.
+If you need to search by ID or iterate operations via IPC, retrieve the full list and filter client-side. No helper wraps the list or the tool info; read them through `Invoke`:
+
+```csharp
+using var toolsListCom = projectCom.InvokeAndWrap(p => p.ToolsList);
+int count = toolsListCom.Invoke(l => l.Count);
+for (int i = 0; i < count; i++)
+{
+    var index = i;
+    using var toolInfoCom = toolsListCom.InvokeAndWrap(l => l.ToolInfo[index]);
+    string toolId = toolInfoCom.Invoke(t => t.ToolID);
+    int toolNumber = toolInfoCom.Invoke(t => t.ToolNumber);
+    string caption = toolInfoCom.Invoke(t => t.ToolCaption);
+    Console.WriteLine($"T{toolNumber} {caption} (ID {toolId})");
+}
+```
 
 ---
 
@@ -113,7 +127,23 @@ If you need to search by ID or iterate operations via IPC, retrieve the full lis
 | `AddToolToProject(LibraryPath, ToolID, ctx)` | Last parameter is `[in, out] TExecuteContext*` instead of `out TResultStatus` |
 | `GetInstanceId()` | Additional IPC-only method |
 
-Error handling: inspect `TExecuteContext.ResultStatus` after the call. The helper `appCom.MachiningToolsManager()` only obtains the manager; call both methods through `Invoke`.
+Error handling: inspect `TExecuteContext.ResultStatus` after the call. The helper `appCom.MachiningToolsManager()` only obtains the manager; call both methods through `Invoke`:
+
+```csharp
+using var managerCom = appCom.MachiningToolsManager();
+managerCom.Invoke(manager =>
+{
+    var ctx = new TExecuteContext();
+    manager.OpenExistingLibrary(libraryPath, ref ctx);
+    if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+        throw new Exception(ctx.ResultStatus.Description);
+
+    ctx = new TExecuteContext();
+    manager.AddToolToProject(libraryPath, toolId, ref ctx);   // toolId: identifier of the tool in that library
+    if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+        throw new Exception(ctx.ResultStatus.Description);
+});
+```
 
 ---
 
@@ -132,7 +162,13 @@ Surface is identical to `ICamApiMachineInfo`:
 | `MachineCaption` | Display name |
 | `MachineTypeName` | Identifier of the machine in the XML |
 
-Additional: `GetInstanceId()`. No helper class; read the properties through `Invoke`.
+Additional: `GetInstanceId()`. No helper class; read the properties through `Invoke`:
+
+```csharp
+using var machineInfoCom = projectCom.InvokeAndWrap(p => p.MachineInformation);
+string caption = machineInfoCom.Invoke(m => m.MachineCaption);
+string schemaFile = machineInfoCom.Invoke(m => m.SchemaFilePath);
+```
 
 ---
 
@@ -261,7 +297,31 @@ Surface matches `ICamApiMachineConfiguration` with the following differences:
 
 All flip, axis, robot and per-operation limit properties are present with the same semantics as CAMAPI and take **no** `TExecuteContext`: `FlipsCount`, `FlipId[Index]`, `FlipCaption[Index]`, `FlipEnabled[Index]` (RW), `AxesCount`, `AxisId[Index]`, `AxisAvailable[Index]`, `AxisDefined[Index]` (RW), `AxisValue[Index]` (RW), `GetAxisIndexOf(AxisId)` (-1 when the axis is not in the configuration), `RobotRailsCount`, `RobotTableAxesCount`, `RobotRailMoveEnabled[Index]` (RW), `RobotTableMoveEnabled[Index]` (RW), `GetRobot6thAxisControl()`, `GetRobotRotaryTable()`.
 
-The helper covers only part of it: `SetToolOrientationFromEvaluator(evalCom)`, `AxisAvailable(index)`, `RobotRailsCount()`, `RobotTableAxesCount()`, `RobotRailMoveEnabled(index)` / `SetRobotRailMoveEnabled(index, value)`, `RobotTableMoveEnabled(index)` / `SetRobotTableMoveEnabled(index, value)`, `Robot6thAxisControl()`, `RobotRotaryTable()`. Read flips, axes and limits and call `SetAxesValues` through `Invoke`.
+The helper covers only part of it: `SetToolOrientationFromEvaluator(evalCom)`, `AxisAvailable(index)`, `RobotRailsCount()`, `RobotTableAxesCount()`, `RobotRailMoveEnabled(index)` / `SetRobotRailMoveEnabled(index, value)`, `RobotTableMoveEnabled(index)` / `SetRobotTableMoveEnabled(index, value)`, `Robot6thAxisControl()`, `RobotRotaryTable()`. Read flips, axes and limits and call `SetAxesValues` through `Invoke`:
+
+```csharp
+using var machineConfigCom = operationCom.MachineConfiguration();
+
+// axis value by ID; no context for the indexed properties
+machineConfigCom.Invoke(config =>
+{
+    int index = config.GetAxisIndexOf("B");   // -1 when the axis is not in the configuration
+    if (index >= 0)
+    {
+        config.AxisDefined[index] = true;
+        config.AxisValue[index] = 45.0;
+    }
+});
+
+// all axis values from the current position of an evaluator
+machineConfigCom.Invoke(config =>
+{
+    var ctx = new TExecuteContext();
+    config.SetAxesValues(evaluatorCom.Instance, true, ref ctx);   // true: rotary axes only
+    if (ctx.ResultStatus.Code == TResultStatusCode.rsError)
+        throw new Exception(ctx.ResultStatus.Description);
+});
+```
 
 ### Per-operation axis limits
 
@@ -396,7 +456,7 @@ Component libraries (kits) and the tool assemblies installed in the machine maga
 - Every interface has `GetInstanceId()`.
 - `InstallTool` takes `ICamIpcToolComponent*` and `IListString*` preferences; the helpers take `ComWrapper<ICamIpcToolComponent>` and `IEnumerable<string>?` and build the lists themselves.
 - `ICamIpcToolComponent.GetParameters` gives the same keys as `ICamIpcMachineKit.GetParameters` ([machine-kit.md](machine-kit.md)).
-- `ICamIpcComponentLibrary.GetKit(ctx)` → `ICamIpcMachineKit*` (helper `libraryCom.GetKit()`) is the kit of the library for editing its components and connections: the session the library window and the tool search use, so they see every change at once. Read-only when the library is; not available for the machine kit (`MachineKit()` of `ICamIpcMachineTools`). Editing it: [machine-kit.md](machine-kit.md#4-the-kit-of-a-registered-library).
+- `ICamIpcComponentLibrary.GetKit(ctx)` → `ICamIpcMachineKit*` (helper `libraryCom.GetKit()`) is the kit of the library for editing its components and connections: the session the library window and the tool search use, so they see every change at once. Read-only when the library is; not available for the machine kit (`ICamIpcMachineTools.GetMachineKit`, helper `MachineKit()`). Editing it: [machine-kit.md](machine-kit.md#4-the-kit-of-a-registered-library).
 
 **Entry points:**
 

@@ -20,7 +20,7 @@ The helpers named below are extension methods of `CAMIPC.DotnetHelper` (`Applica
 8. [ICamIpcMacroManager — macros over IPC](#icamipcmacromanager)
 9. [ICamIpcUtilityManager / ICamIpcUtilityInfo](#icamipcutilitymanager--icamipcutilityinfo)
 10. [IIpcLogger — logger of the IPC interaction](#iipclogger)
-11. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray)
+11. [ICamIpcXmlPropPointer / ICamIpcXmlPropArray — XML property tree](#icamipcxmlproppointer--icamipcxmlproparray) (and [ICamIpcXmlPropDescriptor](#icamipcxmlpropdescriptor) — types of the properties)
 
 ---
 
@@ -80,11 +80,13 @@ The remote proxy for a single running ENCY CAM process. Methods that read from o
 | `CreateNewProjectInToolsMode(advancedTools, ctx)` | `CreateNewProjectInToolsMode(advancedTools)` (in `ToolAssembliesHelper`) | Closes the current project and creates a new one in the advanced (tool assemblies) or classic tools mode; `rsError` when the advanced mode is asked and the machine of the new project has no kit (the new project stays classic) |
 | `GetMainWorkMode(ctx) → TMainWorkMode` | `GetMainWorkMode()` | Returns the current work mode ([`TMainWorkMode`](../api/application.md#tmainworkmode-enum), from `CAMAPI.ApplicationMainForm`). While the tab of a `main_tab` extension is active, it is the mode of the last built-in tab |
 | `SetMainWorkMode(workMode, ctx)` | `SetMainWorkMode(workMode)` | Sets the work mode. While the tab of a `main_tab` extension is active, it makes the built-in tab of the mode active |
-| `SetActiveProjectMachine(machineInfo, ctx)` | `SetActiveProjectMachine(machineInfo)` | Assigns a machine to the current project |
+| `SetActiveProjectMachine(machineInfo, ctx)` | `SetActiveProjectMachine(machineInfo)` (takes the raw `ICamIpcMachineInfo`, not a wrapper) | Assigns a machine to the current project |
 | `OpenProjectFromPLM(plmItemId, connectionId, ctx)` | `OpenProjectFromPLM(plmItemId, connectionId)` | Opens a PLM project |
 | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId, operationId, ctx) → IListString*` | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "") → IReadOnlyList<string>` | Imports tools from a PLM system into the active project in one session; a tool from an origin already in the project replaces that tool. Empty `connectionId` = the only connection of the extension type (several are an error). `operationId` sets the tool of that operation — a single item only. Returns the ids of the imported tools |
 | `ImportToolsFromFile(fileNames, operationId, ctx) → IListString*` | `ImportToolsFromFile(fileNames, operationID = "") → IReadOnlyList<string>` | Imports tools from `.sc12tool` exchange files, same rules |
-| `AskCamAgent(message, interruptOnError, timeoutMs, ctx) → string` | — | Sends a free-text instruction to the paired CAM Agent and blocks until it finishes; returns the answer of the agent (empty on failure or when the answer is empty). With `interruptOnError` true a failed or unreachable agent gives `rsError`, otherwise the failure is swallowed. `timeoutMs` (`0` = server default, 10 min) is independent of `ExecuteSettings.Timeout`. See [../api/application.md](../api/application.md#askcamagent) |
+| `AskCamAgent(message, interruptOnError, timeoutMs, ctx) → string` | — | Sends a free-text instruction to the CAM Agent of this instance and blocks until it finishes; when no agent runs for the instance, a windowless one is started, as `StartCamAgent` does. Returns the answer of the agent (empty on failure or when the answer is empty). With `interruptOnError` true a failed or unreachable agent gives `rsError`, otherwise the failure is swallowed. `timeoutMs` (`0` = server default, 10 min) is independent of `ExecuteSettings.Timeout`. See [../api/application.md](../api/application.md#askcamagent) |
+| `StartCamAgent(ctx) → integer` | `StartCamAgent()` | Makes sure the CAM Agent of this instance runs and returns the process ID of the agent; mirrors `ICamApiApplication.StartCamAgent` ([../api/application.md](../api/application.md#startcamagent)). A phone paired with ENCY calls it when it finds no agent of this instance on ports 8901–8999, then looks for the agent there again. `rsError` when the CAM Agent is not installed, is older than its IPC server, or did not start it |
+| `GetRunningWorkManager(ctx) → ICamIpcRunningWorkManager*` | `GetRunningWorkManager()` | Long works of the instance: toolpath calculations, simulations, project saves, NC generations; mirrors `ICamApiApplication.GetRunningWorkManager` — see [running-works.md](running-works.md) |
 | `GetScadUi(ctx) → IScadIpcUi*` | — | SCAD UI services. Each call resolves the active project; drawing ids must be reacquired after a reload |
 | `GetNewProjectUnits(ctx) → TSTSystemUnits` | `GetNewProjectUnits()` | System of units new projects are created in |
 | `SetNewProjectUnits(units, ctx)` | `SetNewProjectUnits(units)` | Chooses the units of new projects the way the settings do and saves the choice. The open project switches along only while it is new and unchanged; a saved or changed project keeps its units — ENCY does not convert an open project. `rsError` only when the settings file could not be written (the units are switched for this run) — see [../api/application.md](../api/application.md#units-of-new-projects) |
@@ -779,7 +781,7 @@ if (!loggerCom.IsNull)
 
 ## ICamIpcXmlPropPointer / ICamIpcXmlPropArray
 
-IPC proxies for navigating the ENCY XML-property tree (the internal data model). These are the IPC equivalents of `IST_XMLPropPointer` / `IST_XMLPropArray`. A root comes from, for example, `ICamIpcTechOperation.XMLProp` or `SaveToXmlProp(ctx)`, `ICamIpcMachine.XMLProp` (helper `machineCom.XMLProp()`), `ICamIpcUserTechOperationInfo.XMLProp` and `ICamIpcMachiningToolInfo.ToolProperties`.
+IPC proxies for navigating the ENCY XML-property tree (the internal data model). These are the IPC equivalents of `IST_XMLPropPointer` / `IST_XMLPropArray`; the type of a property is described by `ICamIpcXmlPropDescriptor` ([below](#icamipcxmlpropdescriptor)), the IPC equivalent of `IST_XMLPropDescriptor`. A root comes from, for example, `ICamIpcTechOperation.XMLProp` or `SaveToXmlProp(ctx)`, `ICamIpcMachine.XMLProp` (helper `machineCom.XMLProp()`), `ICamIpcUserTechOperationInfo.XMLProp` and `ICamIpcMachiningToolInfo.ToolProperties`.
 
 ### ICamIpcXmlPropPointer
 
@@ -805,6 +807,11 @@ A child value can be read and written two ways:
 | `DefaultValue` | `DefaultValue()` | Default value as text |
 | `SimpleType` | `SimpleType()` | `TSTSimplePropType`: which getter reads the property, or whether it is a group or an array |
 | `ParamType` | `ParamType()` | Property type name |
+| `IsEnabled` | `IsEnabled()` | Enabled state of the property: ENCY does not use a disabled property and does not show it |
+| `IsReadOnly` | `IsReadOnly()` | Whether the property is read-only |
+| `Descriptor` → `ICamIpcXmlPropDescriptor*` | `Descriptor()` | Descriptor of the type of the property: its attributes, the values of an enumeration — see [below](#icamipcxmlpropdescriptor) |
+| `GetAttributeAsBoolean(name, defValue, ctx) → boolean` | `AttributeAsBoolean(name, defValue)`, `IsVisible()` | Value of a boolean attribute of the property, its expression evaluated for the property: `Visible` says whether ENCY shows the property now (`IsVisible()` reads it with the default `true`). `defValue` when the property has no such attribute |
+| `GetExpressionValueAsString(expr, defValue, ctx) → string` | `ExpressionValueAsString(expr, defValue)` | Text of an expression evaluated for the property, as ENCY evaluates the captions of its descriptors: the caption of a value of an enumeration, evaluated for the parent of the enumeration, reads as ENCY shows it. `defValue` when the expression cannot be evaluated |
 
 Each typed helper (`Flt`, `SetFlt`, ..., `Ptr`, `Arr`, `CStr`) also has an overload with a trailing `ignoreMissing` flag: with `true` a missing property gives `0` / `false` / `""` / an `IsNull` wrapper, or the write is skipped, instead of an exception.
 
@@ -858,6 +865,36 @@ static void ListItems(ComWrapper<ICamIpcXmlPropPointer> propCom, string arrayNam
     {
         using var itemCom = arrCom.Itm(i);
         Console.WriteLine(itemCom.Name());
+    }
+}
+```
+
+### ICamIpcXmlPropDescriptor
+
+The descriptor of an XML type (an element of the type tree), from `ICamIpcXmlPropPointer.Descriptor`. The children
+of the descriptor of an enumeration are its values. No member takes a `TExecuteContext`.
+
+| Member | Helper (`XmlPropDescriptorHelper`) | Description |
+|---|---|---|
+| `GetInstanceId() → string` | `InstanceId()` | IPC instance identifier |
+| `Owner`, `Sibling`, `Child` | `Owner()`, `Sibling()`, `Child()`, `Children()` | Tree navigation: nil (`IsNull` wrapper) for the root, the last element, no children. `Children()` returns the direct children (the values of an enumeration) — dispose every item |
+| `Name` | `Name()` | Element name: for a value of an enumeration, the value the property takes |
+| `Caption` | `Caption()` | Element caption as shown in ENCY |
+| `DefaultValue` | `DefaultValue()` | Default value as text |
+| `SimpleType` | `SimpleType()` | `TSTSimplePropType` of the element |
+| `ParamType` | `ParamType()` | Type name of the element |
+| `Attribute[name]` | `Attribute(name)` | Attribute of the element as written in its XML type; empty when it has no such attribute |
+| `AttributeExists[name]` | `AttributeExists(name)` | Whether the element has the attribute |
+
+```csharp
+// List the values of an enumerated property
+static void ListEnumValues(ComWrapper<ICamIpcXmlPropPointer> propCom)
+{
+    using var descriptorCom = propCom.Descriptor();
+    foreach (var valueCom in descriptorCom.Children())
+    {
+        using (valueCom)
+            Console.WriteLine($"{valueCom.Name()}: {valueCom.Caption()}");
     }
 }
 ```

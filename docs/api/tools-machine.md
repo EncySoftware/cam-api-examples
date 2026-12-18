@@ -271,7 +271,7 @@ A loaded component library (kit).
 | raw `IsReadOnly` | `bool` | The library cannot be changed. The machine kit can be changed: `ImportGTC` writes the machine file, and every project of the machine sees the change |
 | `Components()` | `IEnumerable<ComWrapper<ICamApiToolComponent>>` | Components of the library (`GetComponentsCount` + `GetComponent`) |
 | `ImportGTC(string fileName)` | `IReadOnlyList<ComWrapper<ICamApiToolComponent>>` | Imports a GTC package (`*.zip`) into the library and saves the library file. Returns the components of the package that the library now holds |
-| `GetKit()` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections with the `ICamApiMachineKit` API ([machine-kit.md](machine-kit.md)): the session the library window and the tool search use, so they see every change at once. Read-only when the library is. Not available for the machine kit (`MachineKit()` of `ICamApiMachineTools`). Its `Close`, and releasing it without `Close`, save the library |
+| `GetKit()` | `ComWrapper<ICamApiMachineKit>` | The kit of the library for editing its components and connections with the `ICamApiMachineKit` API ([machine-kit.md](machine-kit.md)): the session the library window and the tool search use, so they see every change at once. Read-only when the library is. Not available for the machine kit (`ICamApiMachineTools.GetMachineKit`, helper `MachineKit()`). Its `Close`, and releasing it without `Close`, save the library |
 
 ### ICamApiToolComponent
 
@@ -402,7 +402,7 @@ foreach (var magazineCom in machineToolsCom.Magazines())
 
 **Full working example:** [`ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs`](../../ToolAssemblies/LibraryToolForOperationNet/project/main/LibraryToolForOperation.cs) — an item of the operation popup menu that finds tools D10 in the machine kit and the enabled libraries with `FindTools`, reports `LibraryPath`, `ComponentOverhang()` and every `ComponentParameters()` key with its `ComponentParameter(key)`, installs the first mill for the operation with `InstallTool(millCom, allowUnknownAdapter: true)` and reports `ToolNodeID` before and after.
 
-> **Direct access (IDL):** `ICamApiComponentsFramework`, `ICamApiComponentLibraryManager`, `ICamApiComponentLibraryInfo`, `ICamApiComponentLibrary`, `ICamApiToolComponentList`, `ICamApiToolComponent`, `ICamApiMachineTools`, `ICamApiToolMagazine`, `ICamApiMachineToolNode`, `ICamApiGTCImportResult`, `ICamApiTechOperationWithToolAssembly` in `CAMAPI.ToolAssemblies`. All their methods except `ICamApiGTCImportResult.GetInstallErrors` (properties aside) have an `out TResultStatus` parameter that must be checked without the helper.
+> **Direct access (IDL):** `ICamApiComponentsFramework` (uuid `1eeb033b-20d1-45c0-a1e6-7aa01e7e0270`), `ICamApiComponentLibraryManager` (`e8f0b76d-dcea-486b-b3cf-eade60bf63a3`), `ICamApiComponentLibraryInfo` (`ba8fb325-0adb-4727-85b1-e6b1a6d3f3f8`), `ICamApiComponentLibrary` (`f68c58d7-e6e3-4bf5-8cd7-825f79dc60ef`), `ICamApiToolComponentList` (`f79d0bf4-d802-43d9-a4ab-a155e15443d9`), `ICamApiToolComponent` (`f9d5a590-8687-4ed1-9019-e03f230bcf1c`), `ICamApiMachineTools` (`32f5805b-2aca-4d6a-ba9e-1d0be1ee4521`), `ICamApiToolMagazine` (`0fcd6150-8bbb-4999-8c1b-dd0bde82f445`), `ICamApiMachineToolNode` (`2b6b989d-cdd4-4aa3-80aa-564cb41a541b`), `ICamApiGTCImportResult` (`36d08ede-27f3-4a8b-955a-e62d672f845d`), `ICamApiTechOperationWithToolAssembly` (`7b8a6444-b282-4703-a42e-93ebae49bb0c`) in `CAMAPI.ToolAssemblies`. All their methods except `ICamApiGTCImportResult.GetInstallErrors` (properties aside) have an `out TResultStatus` parameter that must be checked without the helper.
 
 ---
 
@@ -478,7 +478,7 @@ foreach (var libraryCom in librariesCom.EnumerateLibraries(TCamApiLibraryKind.cl
 }
 ```
 
-> **Direct access (IDL):** `ICamApiLibraries`, `ICamApiLibrary`, `ICamApiLibraryIterator`, `ICamApiThreadLibrary`, `ICamApiThreadIterator`, `ICamApiThread` in `CAMAPI.Libraries`. The iterators have `Next()` (returns `false` when there are no more), `Current()` (nil when the list is empty) and `Reset()`; `GetLibraries` and `GetThreads` have an `out TResultStatus` parameter.
+> **Direct access (IDL):** `ICamApiLibraries` (uuid `499e8364-296a-49a0-a615-5d0e8f257cdf`), `ICamApiLibrary` (`20352152-d7b3-473b-94ee-158ecc34132b`), `ICamApiLibraryIterator` (`803a7dbf-2370-41a3-b954-d19cec24c59e`), `ICamApiThreadLibrary` (`62591281-248c-4e97-8de5-8d5c18aeffc2`), `ICamApiThreadIterator` (`3c3dccba-3d49-41b2-938e-78ab1deeef62`), `ICamApiThread` (`5f259e8f-4109-4536-8e01-4b2c6229055c`) in `CAMAPI.Libraries`. The iterators have `Next()` (returns `false` when there are no more), `Current()` (nil when the list is empty) and `Reset()`; `GetLibraries` and `GetThreads` have an `out TResultStatus` parameter.
 
 ---
 
@@ -788,7 +788,7 @@ An evaluator of your own is also what the [redundant axes optimizer](project.md#
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `AxisCount()` | `int` | Number of axes in the machine schema. Axes are shared across all channels |
+| `AxisCount()` | `int` | Number of axes in the machine schema. Axes are shared across all channels; the per-channel state of an axis is read with `GetAxisValue` |
 | `GetAxisInfo(int index)` | `TCamApiMachineAxisInfo` | Static info about axis `0..AxisCount-1` (does not include the live value) |
 | `GetAxisValue(int index)` | `double` | Value of the axis for the current simulation frame; for the live evaluator of a channel, the state of the last simulated frame |
 | `SetAxisValue(int index, double value)` | `void` | Sets the value of the axis and marks it defined |
@@ -951,7 +951,7 @@ if (bIdx >= 0)
 machineConfigCom.SetAxesValues(evaluatorCom, rotaryAxesOnly: true);
 ```
 
-> **Direct access (IDL):** `ICamApiMachineConfiguration` (uuid `feef5150-e500-4c54-9399-732ff1caf3ed`) in `CAMAPI.MachineConfiguration`. `SetAxesValues` and `SetToolOrientationFromEvaluator` have an `out TResultStatus` that must be checked without the helper.
+> **Direct access (IDL):** `ICamApiMachineConfiguration` (uuid `feef5150-e500-4c54-9399-732ff1caf3ed`) in `CAMAPI.MachineConfiguration`. `SetAxesValues` and `SetToolOrientationFromEvaluator` have an `out TResultStatus` that must be checked without the helper. The robot sub-objects below are `ICamApiMachineConfigurationRobot6thAxisControl` (uuid `c3b02298-1a9f-48f2-acd1-05a643775533`) and `ICamApiMachineConfigurationRobotRotaryTable` (uuid `e529a299-1ec6-41dc-8122-ee5a764cd715`); their `Set*` methods have an `out TResultStatus`, the `Is*` readers and the properties do not.
 
 ### Robot external axes and orientation control
 
@@ -980,8 +980,9 @@ read it back with the matching `IsVector(out vecType)` / `IsVectorCustom(out cus
 `IsPoint(out pointType)` / `IsPointCustom(out customPoint)` /
 `IsToolPath(out angle, out tangentApproxType, out tangentApproxValue)` (each returns `bool`;
 `IsVector` and `IsPoint` are `true` only for a preset, not for Custom). A fixed lead direction
-is set with `SetLeadDir(enabled, dirType)` / `SetLeadDirCustom(enabled, fromPoint, toPoint)` and
-queried with `IsLeadDir(out enabled, out dirType)` / `IsLeadDirCustom(out enabled, out fromPoint, out toPoint)`.
+is set with `SetLeadDir(enabled, dirType)` (a preset axis X/Y/Z) / `SetLeadDirCustom(enabled, fromPoint, toPoint)`
+(the vector from `fromPoint` to `toPoint`) and queried with `IsLeadDir(out enabled, out dirType)` (`true` only for a
+preset axis) / `IsLeadDirCustom(out enabled, out fromPoint, out toPoint)`.
 
 Enums: `TRobot6thAxisVecType` (`r6vtTop` (0) = +Z, `r6vtBottom` (1) = −Z, `r6vtLeft` (2) = +Y,
 `r6vtRight` (3) = −Y, `r6vtFar` (4) = +X, `r6vtNear` (5) = −X, `r6vtCustom` (6)) ·
@@ -1088,7 +1089,7 @@ machinesLibraryCom.UnregisterHandler("MyExtension.MachineChanged");
 
 **Full working example:** [`FullWorkflow/PartCalibrationWorkflowNet/project/main/Service/ProjectSetupService.cs`](../../FullWorkflow/PartCalibrationWorkflowNet/project/main/Service/ProjectSetupService.cs) (`FindMachine` + `SetActiveProjectMachine`)
 
-> **Direct access (IDL):** `ICamApiMachinesLibrary` (uuid `43b54d38-0b3c-46d4-9129-8f3301a9db59`), `ICamApiMachineInfoIterator` (`Next()`, `Current()`, `Reset()`) and the handler interface `ICamApiHandlerMachinesLibraryCurrentMachineChanged` (`CurrentMachineChanged(HandlerIdent, Machine)`) in `CAMAPI.MachinesLibrary`. Without the helper, register an object implementing `ICamApiEventHandler` and that handler interface through `RegisterHandler(HandlerIdent, Handler, Events, out status)`; all methods except `CurrentMachine` and `FindMachine` have an `out TResultStatus`.
+> **Direct access (IDL):** `ICamApiMachinesLibrary` (uuid `43b54d38-0b3c-46d4-9129-8f3301a9db59`), `ICamApiMachineInfoIterator` (uuid `6f2a1d84-3c9b-4e57-8a12-7b0d9c4e5f61`: `Next()`, `Current()`, `Reset()`) and the handler interface `ICamApiHandlerMachinesLibraryCurrentMachineChanged` (uuid `9d1f7c2a-58e4-4b06-9f3d-2c7a415e88b3`: `CurrentMachineChanged(HandlerIdent, Machine)`) in `CAMAPI.MachinesLibrary`. Without the helper, register an object implementing `ICamApiEventHandler` and that handler interface through `RegisterHandler(HandlerIdent, Handler, Events, out status)`; all methods except `CurrentMachine` and `FindMachine` have an `out TResultStatus`.
 
 ---
 

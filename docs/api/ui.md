@@ -66,8 +66,8 @@ Rectangle in integer pixels; the coordinate system depends on the member that pr
 |---|---|
 | `GetVisible() → boolean` | Whether the main window is visible: `false` before it is shown, after it is closed and while the tab of this instance is in the background. Changes come to `ICamApiHandlerApplicationMainFormIsVisibleChanged`. Helper: `mainFormCom.GetVisible()` |
 | `GetUiInfo() → ICamApiMainFormUiInfo*` | Returns a snapshot of the current UI state (see below). Helper: `mainFormCom.GetUiInfo()` |
-| `BeginFreeze(freezeType)` | Freezes the main window: the user cannot interact with it. `TFreezeInterfaceType`: `afiiGeneral` (most of the interface items), `afiiGraphicWindow` (the graphic window), `afiiAllowChangeSelection` (whether selecting/deselecting is allowed) |
-| `EndFreeze()` | Unfreezes the main window |
+| `BeginFreeze(freezeType)` | Freezes the main window: the user cannot interact with it. `TFreezeInterfaceType`: `afiiGeneral` (most of the interface items), `afiiGraphicWindow` (the graphic window), `afiiAllowChangeSelection` (whether selecting/deselecting is allowed). Helper: `mainFormCom.BeginFreeze(freezeType)` |
+| `EndFreeze()` | Unfreezes the main window. Helper: `mainFormCom.EndFreeze()` |
 | `ClientToScreen(r) → TCamApiRect` | Translates a rectangle from main-window client coordinates to screen (desktop) coordinates. Helper: `mainFormCom.ClientToScreen(r)` |
 | `ScreenToClient(r) → TCamApiRect` | Translates a rectangle from screen coordinates to main-window client coordinates. Helper: `mainFormCom.ScreenToClient(r)` |
 | `SetActiveMainTab(tabId, out TResultStatus)` | Makes the main tab with that id active, as the user does. `tabId` is `"model"`, `"machining"`, `"simulation"` or the id of a `main_tab` extension. The synchronous handlers of `ICamApiHandlerApplicationMainFormActiveMainTabChanged` are called before the call returns; if the tab is already active, nothing happens and no event comes. `rsError`, and the active tab stays, when there is no such tab, the main tabs are locked now (a project is being opened, the toolpath is being calculated, a modal window is open, the tab is being switched), or the tab has not become active. Helper: `mainFormCom.SetActiveMainTab(tabId)` |
@@ -369,8 +369,8 @@ helper class `VisibilityManagerHelper`.
 (1, calculating toolpath; geometry of the parts of other setups is hidden) · `mwmSimulating`
 (2, simulating; the geometry model is not shown, only the part).
 
-`TWorkObject` (scene object): `awoGeomModel` · `awoPart` · `awoWorkpiece` · `awoJobAssignment`
-· `awoMachiningResult` · `awoFixtures` · `awoTool` · `awoHolder` · `awoToolPath` · `awoMachine`.
+`TWorkObject` (scene object): `awoGeomModel` (geometry model) · `awoPart` · `awoWorkpiece` (stock) ·
+`awoJobAssignment` · `awoMachiningResult` · `awoFixtures` · `awoTool` · `awoHolder` · `awoToolPath` · `awoMachine`.
 
 ```csharp
 using var mainFormCom = appCom.MainForm();
@@ -693,7 +693,7 @@ create its own via `ICamApiVisualisationFactory.CreateViewPort` — see
 | `ZoomAll(fluently)` | `ZoomAll(fluently)` | Fits all geometry into view. Pass `true` for animated transition |
 | `SetMatrixFluently(matrix)` | `SetMatrixFluently(matrix)` | Sets the view matrix with animation |
 | `SetViewBoxFluently(box)` | `SetViewBoxFluently(box)` | Sets the view box with animation |
-| `ZoomToBox(box, marginPercent, fluently, out TResultStatus)` | `ZoomToBox(box, marginPercent, fluently)` (throws) / `TryZoomToBox(..., out status)` | Fits the view to `box` (`TST3DBox`) in the global coordinate system — the box `ICAMAPIGeometryEntity.GetBoundBox` gives with a unit matrix. The view keeps its direction. With `marginPercent` 0 the box is held as `ZoomAll` holds the scene (with its small margin and room for the side panels and bars over the scene); `marginPercent` widens that on each side in percent of its size — 10 makes the view 1.2 times the one of 0, as a double click on a node of the geometry list does. Fails when the box is empty or not finite, has no size across the view, or `marginPercent` is negative or not finite |
+| `ZoomToBox(box, marginPercent, fluently, out TResultStatus)` | `ZoomToBox(box, marginPercent, fluently)` (throws) / `TryZoomToBox(..., out status)` | Fits the view to `box` (`TST3DBox`) in the global coordinate system — the box `ICAMAPIGeometryEntity.GetBoundBox` gives with a unit matrix. The view keeps its direction. With `marginPercent` 0 the box is held as `ZoomAll` holds the scene (with its small margin and room for the side panels and bars over the scene); `marginPercent` widens that on each side in percent of its size — 10 makes the view 1.2 times the one of 0, as a double click on a node of the geometry list does. `fluently` animates the move. Fails when the box is empty or not finite, has no size across the view, or `marginPercent` is negative or not finite |
 | `SaveImage(filePath, width, height) → boolean` | — (call via `Invoke`) | Renders the current view offscreen to a PNG of the given pixel size. Does **not** require the window to be visible — intended for tests and thumbnails. Returns `false` if the render could not be produced (e.g. the viewport is not an OpenGL surface or offscreen capture failed) |
 | `ScreenToWorld(screenPoint, useSnap, out worldPoint, out TResultStatus) → boolean` | `ScreenToWorld(x, y, useSnap = false) → (bool Hit, TST3DPoint Point)` (throws on `rsError`) | Point of the scene under a point of the viewport given in client coordinates in device pixels (`TST2IPoint`, the coordinates the mouse events carry). The result is in the global coordinate system whatever coordinate system is active, on the nearest thing drawn with depth — including objects that cannot be selected, such as the machine. Returns `false` when nothing is drawn there; the point is then on the ray under the screen point, which with `CurrentViewVector` gives that ray. `useSnap` applies the smart snap to key points (vertices, centres) and works only for the current mouse position. Fails when the viewport is not shown on screen. **Call from the GUI thread**, for example from a viewport mouse handler |
 | `AddMouseHandler(handler)` / `RemoveMouseHandler(handler)` | same names | Start / stop sending the mouse events of this viewport to an `ICamApiViewPortMouseHandler`. The viewport is shared by every extension, so each adds its own handler; adding the same handler twice has no effect; removing one that was not added is ignored. The viewport holds the handler until `RemoveMouseHandler` or until it is destroyed |
@@ -777,7 +777,8 @@ string[] names = pickCom.NodeFullNames();   // "" where no node is under the poi
 `SaveFaceMap` writes to `fileName` a map drawn off screen with the given camera: in every pixel the
 number of the face or mesh of the geometry model seen there (0 where none), the normal and the depth
 of the pixel, and the `FullName` of every number. The view, its window and the picture on screen
-stay as they are: nothing is repainted, no event is raised, the window may be minimized or hidden.
+stay as they are: nothing is repainted, no event is raised, the window may be minimized or hidden,
+and the client area of the viewport may be of any size.
 
 - `matrix` is taken as `ICamApiViewPort.Matrix` is, relative to the coordinate system the view
   keeps. `viewBox` gives the edges of the map in screen axes and is used as given — a pixel is
@@ -785,8 +786,11 @@ stay as they are: nothing is repainted, no event is raised, the window may be mi
   whatever the perspective of the view.
 - The map is pure geometry of the geometry model alone, by depth, the same on any page that shows
   the model: nothing else in the scene (machine, fixtures, tool, workpiece, toolpath, part, job
-  assignment items) hides the faces. Faces hidden in the model tree are not in the map. Edges,
-  curves and points get no number. Selection, highlight and filters do not change the map.
+  assignment items) hides the faces. A page that hides faces of the model itself does not hide them
+  in the map: the Machining page may show only the current part, the map still has all the faces.
+  The section of the model cuts the map; the cut of a turned part on the Machining page does not.
+  Faces hidden in the model tree are not in the map. Edges, curves and points get no number.
+  Selection, highlight and filters do not change the map.
 - Fails when the scene has no geometry model, the open page does not show the model (Simulation)
   or it is hidden, the view cannot be drawn for picking now (no OpenGL 3, the view is being drawn),
   `matrix` or `viewBox` is not finite, `matrix` cannot be inverted, `viewBox` has no width or
@@ -942,7 +946,8 @@ never appear in the geometry tree, so rebuilding a visualisation is just remove 
 | Dimension | `ICamApiLinearDimension` | Linear dimension with an editable value; also a scene node |
 
 A visual object is deliberately thin — it carries only `Transform` and `Visible` (helpers
-`GetTransform()` / `SetTransform(m)` / `SetVisible(v)`). Everything else is a separate **aspect**
+`GetTransform()` / `SetTransform(m)` / `SetVisible(v)`; reading `Visible` has no helper —
+`objCom.Invoke(o => o.Visible)`). Everything else is a separate **aspect**
 fetched by `QueryInterface`, which doubles as feature detection: a gizmo, for example, implements
 none of the content aspects. The `As…()` helpers are built on `ComWrapper.AsInstanceOf<T>()`,
 which returns `null` (not a wrapper holding null) when the object lacks the aspect — test with

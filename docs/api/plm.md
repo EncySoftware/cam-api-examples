@@ -270,7 +270,9 @@ The PLM manager of ENCY, from `ICamApiApplication.PLMManager`. It has no helper 
 using CAMAPI.DotnetHelper;
 using CAMAPI.Extension.PLM;
 
-using var applicationCom = ComWrapper.Create(context.CamApplication);
+// context: IExtensionUtilityContext of IExtensionUtility.Run, see entry-points.md
+using var contextCom = ComWrapper.Adopt(context);
+using var applicationCom = contextCom.InvokeAndWrap(c => c.CamApplication);
 using var plmManagerCom = applicationCom.PLMManager();   // ComWrapper<IPLMManager>
 ```
 

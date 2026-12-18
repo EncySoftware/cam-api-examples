@@ -28,7 +28,7 @@
 - The scene is a separate object of the application, fetched by `QueryInterface` from `ICamApiProject`. A null result means the project has no scene. The scene does not lead back to the project through `QueryInterface`.
 - It shows projects in millimetres simulated on one channel.
 - **Objects exist only while a handler is registered.** `SceneObjectCount` is `0` until the first `RegisterHandler`, which makes the scene collect the objects; they are dropped soon after the last handler is unregistered. Register a handler first and read the objects when it gets `SimulationSceneChanged`.
-- **Generation.** It grows each time the objects are collected again: another machine, setup, workpiece, part, fixture, tool or toolpath, or a reset of the simulation. The index of an object is valid within one generation only; its `Id` names it across generations.
+- **Generation.** It grows each time the objects are collected again: another machine, setup, workpiece, part, fixture, tool or toolpath, or a reset of the simulation. No other scene of the application has had or will have the same generation, except `0`, the generation of a scene whose objects are not collected yet. The index of an object is valid within one generation only; its `Id` names it across generations.
 - Within one generation objects are only appended and an index always names the same object. The points of the toolpath trace are only appended too.
 - **Revision.** Each object has one; it grows each time the content of the object changes. Frames name the changed objects with their new revision.
 - **Snapshot.** An object returned by `GetSceneObject` describes the state at the moment of the call: all its properties and its content. A later change of the object does not show in it; call `GetSceneObject` again.
@@ -63,7 +63,7 @@ A registered handler reads the scene through its wrapper after the registering m
 
 | Helper method | Returns | Description |
 |---|---|---|
-| `Generation()` | `int` | Generation of the scene: grows each time the objects are collected again |
+| `Generation()` | `int` | Generation of the scene: grows each time the objects are collected again; unique among the scenes of the application, except `0` (objects not collected yet) |
 | `SceneObjectCount()` | `int` | Number of scene objects; `0` while no handler is registered |
 | `GetSceneObject(index, generation)` | `ComWrapper<ICamApiSimulationSceneObject>` | Object at `index` (`0 .. SceneObjectCount-1`) of `generation`, as it is at the moment of the call. A null wrapper when the scene has another generation by now. Fails when `index` is out of range of that generation |
 | `RegisterHandler(handlerIdent, handler, params events)` | `void` | Register a handler of the scene events. No event names means all of them |
@@ -108,6 +108,7 @@ After `UnregisterHandler` the scene starts no new call to the handler, except a 
 | `AsPolyline()` | `ComWrapper<ICamApiSimulationScenePolyline>` | The toolpath trace; a null wrapper for an object without a polyline |
 
 - The content comes through `QueryInterface` on the same object and describes the same state as it. `asokPartPlacement` objects have neither a mesh nor a polyline. Check `IsNull` instead of deciding by `Kind`.
+- A stock block (`asokStockBlock`) also gives its cells, `ICamApiSimulationSceneStockCells`, to read only what changed — see [below](#icamapisimulationscenestockcells).
 - Color channels: red `color & 0xFF`, green `(color >> 8) & 0xFF`, blue `(color >> 16) & 0xFF`.
 
 ### ICamApiSimulationSceneMesh
@@ -116,10 +117,12 @@ After `UnregisterHandler` the scene starts no new call to the handler, except a 
 |---|---|---|
 | `ReadVertices()` (helper) | `(float[] Coords, float[] Normals)` | X, Y, Z of each vertex and the unit normal of each vertex: 3 floats per vertex in each array |
 | `ReadTriangles()` (helper) | `int[]` | Three vertex indices per triangle, counter-clockwise seen from outside |
-| `VertexCount`, `TriangleCount` (properties) | `int` | Read through `meshCom.Invoke(m => m.VertexCount)` |
+| `ReadEdges()` (helper) | `float[]` | Edge lines: X, Y, Z of both ends of each line, 6 floats per line, in the system of the vertices |
+| `VertexCount`, `TriangleCount`, `EdgeCount` (properties) | `int` | Read through `meshCom.Invoke(m => m.VertexCount)` |
 
 - Vertices are shared by the triangles that meet at them with the same normal, so a smooth surface keeps smooth normals.
-- What the helpers call: `CopyVertices(Coords, CoordCapacity, Normals, NormalCapacity)` and `CopyTriangles(Indices, IndexCapacity)` take `IntPtr` buffers of 32-bit floats or indices; a capacity counts floats or indices, and `Normals` may be `IntPtr.Zero`. They return the size a buffer needs (`3 * VertexCount`, `3 * TriangleCount`) and write only when every passed buffer holds that many; otherwise nothing is written. The pointers are used only during the call.
+- **Edge lines** are the lines ENCY draws over the faces along the edges of the bodies of the object (a machine node, a tool, a holder). `EdgeCount` is `0` and `ReadEdges` returns an empty array for a mesh without them.
+- What the helpers call: `CopyVertices(Coords, CoordCapacity, Normals, NormalCapacity)`, `CopyTriangles(Indices, IndexCapacity)` and `CopyEdges(Coords, CoordCapacity)` take `IntPtr` buffers of 32-bit floats or indices; a capacity counts floats or indices, and `Normals` may be `IntPtr.Zero`. They return the size a buffer needs (`3 * VertexCount`, `3 * TriangleCount`, `6 * EdgeCount`) and write only when every passed buffer holds that many; otherwise nothing is written. The pointers are used only during the call.
 
 ### ICamApiSimulationScenePolyline
 
@@ -131,6 +134,84 @@ After `UnregisterHandler` the scene starts no new call to the handler, except a 
 - The trace has one point per simulation step and grows while the simulation plays.
 - Within one generation points are only appended: a client that keeps the points it has read passes their number as `first` and copies only the new ones.
 - What the helper calls: `CopyPoints(First, Coords, CoordCapacity)` returns `3 * (PointCount - First)`, `CopyRapidFlags(First, Flags, FlagCapacity)` returns `PointCount - First`; the buffer rules are those of the mesh.
+
+### ICamApiSimulationSceneStockCells
+
+Cells of a block of the machining result (`asokStockBlock`): its triangles cell of the stock grid by cell, each cell with the revision of the block in which it last changed. While the simulation plays, a frame changes only the cells the tool touched: a client that keeps the cells it has read takes only those changed since its revision, instead of the whole block from `ICamApiSimulationSceneMesh`. Implemented by the same object as the `ICamApiSimulationSceneObject` of a stock block and fetched from it by `QueryInterface`; it describes the same state as that object. No helper covers it:
+
+```csharp
+// A null wrapper for an object that is not a stock block
+using var cellsCom = objectCom.InvokeAndWrap(o => o as ICamApiSimulationSceneStockCells);
+```
+
+| Member | Returns | Description |
+|---|---|---|
+| `ClearedRevision` (property) | `int` | Revision in which the block lost all its cells (the stock was taken again); `0` when it never did |
+| `CopyChangedCells(SinceRevision, Keys, KeyCapacity, TriangleCounts, CountCapacity)` | `int` | Copies the cells changed after `SinceRevision`: `Keys` gets the 64-bit number of each cell in the stock grid, `TriangleCounts` the number of its triangles as 32-bit integers, `0` for a cell that lost its triangles. Capacities count items. Returns the number of such cells |
+| `CopyChangedTriangles(SinceRevision, Coords, CoordCapacity, Colors, ColorCapacity)` | `int` | Copies the triangles of the cells changed after `SinceRevision`, cell after cell in the order of `CopyChangedCells`: `Coords` gets X, Y, Z of the three corners of each triangle as 32-bit floats (9 floats a triangle), counter-clockwise seen from outside, `Colors` the color of each triangle as a 32-bit `$00BBGGRR` value. `Colors` may be `IntPtr.Zero`. `CoordCapacity` counts floats, `ColorCapacity` colors. Returns the number of triangles |
+| `CopyChangedEdges(SinceRevision, Alphas, AlphaCapacity)` | `int` | Copies one byte per triangle of the cells changed after `SinceRevision`, in the order of `CopyChangedTriangles`: `0` when the simulation draws no edge line along the triangle, otherwise the opacity of the line along its first side (from its first corner to the second), `1` (faint) to `255`. `AlphaCapacity` counts bytes. Returns the number of triangles |
+
+- Buffer rules are those of the mesh: a method writes only when every passed buffer holds what it returns, and uses the pointers only during the call.
+- **Triangle colors.** A triangle has the color the simulation gives the surface cut by an operation; elsewhere, the color of the object.
+- **Edge opacity.** The sharper the edge of the surface, the more opaque the line.
+- **Keeping the cells.** Keep, per block, the cells by key and the revision they were read at. When a frame names the block with a new revision, read the object again, then:
+  1. If your cells are of a revision earlier than `ClearedRevision`, drop them all: the cells changed since such a revision are all the cells the block has.
+  2. Read the cells changed since your revision: each replaces the cell of the same key; a cell with `0` triangles has lost them.
+  3. Take the `Revision` of the object as the revision of your cells.
+
+```csharp
+using System.Runtime.InteropServices;
+using CAMAPI.DotnetHelper;
+using CAMAPI.SimulationScene;
+
+/// <summary>One changed cell of a stock block: its key, 9 floats and one color per triangle.</summary>
+public sealed record StockCell(long Key, float[] Coords, int[] Colors);
+
+/// <summary>Cells of the block changed after sinceRevision; a cell without triangles has lost them.</summary>
+static StockCell[] ReadChangedCells(ComWrapper<ICamApiSimulationSceneStockCells> cellsCom, int sinceRevision)
+{
+    var cellCount = cellsCom.Invoke(c => c.CopyChangedCells(sinceRevision, IntPtr.Zero, 0, IntPtr.Zero, 0));
+    var triangleCount = cellsCom.Invoke(c => c.CopyChangedTriangles(sinceRevision, IntPtr.Zero, 0, IntPtr.Zero, 0));
+    var keys = new long[cellCount];
+    var triangleCounts = new int[cellCount];
+    var coords = new float[9 * triangleCount];
+    var colors = new int[triangleCount];
+    if (cellCount > 0)
+    {
+        var keysHandle = GCHandle.Alloc(keys, GCHandleType.Pinned);
+        var countsHandle = GCHandle.Alloc(triangleCounts, GCHandleType.Pinned);
+        var coordsHandle = GCHandle.Alloc(coords, GCHandleType.Pinned);
+        var colorsHandle = GCHandle.Alloc(colors, GCHandleType.Pinned);
+        try
+        {
+            var keysPtr = keysHandle.AddrOfPinnedObject();
+            var countsPtr = countsHandle.AddrOfPinnedObject();
+            var coordsPtr = coordsHandle.AddrOfPinnedObject();
+            var colorsPtr = colorsHandle.AddrOfPinnedObject();
+            cellsCom.Invoke(c => c.CopyChangedCells(sinceRevision, keysPtr, cellCount, countsPtr, cellCount));
+            cellsCom.Invoke(c => c.CopyChangedTriangles(sinceRevision, coordsPtr, coords.Length, colorsPtr, colors.Length));
+        }
+        finally
+        {
+            keysHandle.Free();
+            countsHandle.Free();
+            coordsHandle.Free();
+            colorsHandle.Free();
+        }
+    }
+
+    var result = new StockCell[cellCount];
+    var first = 0;
+    for (var i = 0; i < cellCount; i++)
+    {
+        var count = triangleCounts[i];
+        result[i] = new StockCell(keys[i], coords.AsSpan(9 * first, 9 * count).ToArray(),
+            colors.AsSpan(first, count).ToArray());
+        first += count;
+    }
+    return result;
+}
+```
 
 ---
 
@@ -177,11 +258,13 @@ The frame object stays valid after the call.
 | `ChangedObjectCount` | `int` | Number of objects whose content changed since the previous frame the handler got |
 | `ChangedObjectIndex[i]` / `ChangedObjectRevision[i]` | `int` | Index in `GetSceneObject` of a changed object, and the revision it has in this frame |
 | `ReadChangedObjects()` (helper) | `(int Index, int Revision)[]` | All changed objects of the frame |
+| `Time` | `double` | Milliseconds of a steady clock of ENCY at the moment the simulation was at the pose of the frame |
 
 - `ReadNodeMatrices` and `ReadChangedObjects` extend the raw `ICamApiSimulationSceneFrame`, not a `ComWrapper`: call them on the handler argument, for example `frameCom.Invoke(f => f.ReadNodeMatrices())`.
 - Drop a frame whose `Generation` is not the one you read: its indices do not match your objects.
 - Read the changed objects with the `Generation` of the frame: a frame left behind by a newer generation then gives a null wrapper instead of foreign objects.
 - An index at or above the `SceneObjectCount` you know names a new object of the same generation. `Index` and `Generation` together name an object; its `Id` names it across generations.
+- **Frame time.** Frames reach a handler later than the simulation was at their pose, each by its own delay: a client that plays them keeps their spacing by `Time`, read with `frameCom.Invoke(f => f.Time)`. Only the differences between frames of one ENCY instance mean anything.
 - What the helper calls: `CopyNodeMatrices(Matrices, MatrixCapacity)` returns `16 * NodeCount` and writes only when the buffer holds that many.
 
 ### A busy handler
@@ -417,7 +500,7 @@ public sealed class SceneMirrorHost : IDisposable
 
 - The helpers `RegisterHandler` and `UnregisterHandler` throw `Exception` with the ENCY message when ENCY returns `rsError`. A failed `RegisterHandler` leaves nothing registered.
 - `GetSceneObject` returns a null wrapper — not an error — when the scene has another generation. An index out of range of that generation fails, and the call throws.
-- `ReadVertices` and `ReadTriangles` throw `InvalidOperationException` when the copy returns another size than the size they asked for first.
+- `ReadVertices`, `ReadTriangles` and `ReadEdges` throw `InvalidOperationException` when the copy returns another size than the size they asked for first.
 - A handler method must not let an exception out: a failing call unregisters the handler. Catch inside every handler method ([error-handling.md](../general/error-handling.md)).
 
 ---
@@ -433,4 +516,5 @@ public sealed class SceneMirrorHost : IDisposable
 - **Zero matrices.** A hidden node (a tool not working now) has an all-zero matrix; skip it and the objects in its system.
 - **Color is BGR.** `Color` is `$00BBGGRR`: red is the low byte.
 - **Workpiece and stock blocks.** On the voxel stock of milling, once the stock blocks of a part have triangles they show the machining result instead of its `asokWorkpiece`. On a turning or solid stock there are no stock blocks and the initial workpiece stays all the time.
+- **A cleared stock block.** Before merging the changed cells of a block, compare `ClearedRevision` with the revision of the cells you keep: when yours are earlier, drop them all ([ICamApiSimulationSceneStockCells](#icamapisimulationscenestockcells)).
 - **A slow handler sees fewer positions.** It does not slow the simulation down, but merged frames carry only the latest matrices.
