@@ -1,0 +1,26 @@
+<Window x:Class="ExtensionHelpMenuItemNet.QuickStartWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Quick start with the CAM API" Width="440" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="16">
+        <TextBlock Text="Quick start with the CAM API" FontSize="16" FontWeight="Bold" Margin="0,0,0,8"/>
+        <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
+                   Text="Extensions add operations, utilities, tabs and items like this one to ENCY. Start with these pages:"/>
+
+        <TextBlock Margin="0,0,0,6">
+            <Hyperlink NavigateUri="https://docs.encycam.com/technical/CAMAPI/3/en/" RequestNavigate="Link_RequestNavigate">Documentation of the CAM API</Hyperlink>
+        </TextBlock>
+        <TextBlock Margin="0,0,0,6">
+            <Hyperlink NavigateUri="https://docs.encycam.com/technical/CAMAPI/3/en/src/Lessons/Main.html" RequestNavigate="Link_RequestNavigate">Lessons: the first extension step by step</Hyperlink>
+        </TextBlock>
+        <TextBlock Margin="0,0,0,6">
+            <Hyperlink NavigateUri="https://github.com/EncySoftware/cam-api-examples" RequestNavigate="Link_RequestNavigate">Examples of extensions on GitHub</Hyperlink>
+        </TextBlock>
+        <TextBlock Margin="0,0,0,16">
+            <Hyperlink NavigateUri="https://github.com/EncySoftware/cam-api-examples/blob/v3/main/docs/README.md" RequestNavigate="Link_RequestNavigate">API guide: entry points, COM lifetime, UI patterns</Hyperlink>
+        </TextBlock>
+
+        <Button Content="Close" Width="90" HorizontalAlignment="Right" IsCancel="True" Click="Close_Click"/>
+    </StackPanel>
+</Window>

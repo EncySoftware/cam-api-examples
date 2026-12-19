@@ -52,6 +52,7 @@ call :CLEANPROJECT "Technologist\Operation\OperationToolAddNet\commands\clean.cm
 call :CLEANPROJECT "Technologist\Operation\RenameOperationsNet\commands\clean.cmd"
 call :CLEANPROJECT "Technologist\SetFeedZone\commands\clean.cmd"
 call :CLEANPROJECT "ToolAssemblies\LibraryToolForOperationNet\commands\clean.cmd"
+call :CLEANPROJECT "UI\ExtensionHelpMenuItemNet\commands\clean.cmd"
 call :CLEANPROJECT "UI\ExtensionUtilityDialogWindowNet\commands\clean.cmd"
 call :CLEANPROJECT "UI\ExtensionUtilityMessageBoxNet\commands\clean.cmd"
 call :CLEANPROJECT "UI\ExtensionUtilityNotifyNet\commands\clean.cmd"

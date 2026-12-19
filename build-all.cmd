@@ -66,6 +66,7 @@ call :BUILDPROJECT "Technologist\Operation\OperationUserParametersNet\commands\b
 call :BUILDPROJECT "Technologist\SetFeedZone\commands\build.cmd"
 call :BUILDPROJECT "ToolAssemblies\LibraryToolForOperationNet\commands\build.cmd"
 call :BUILDPROJECT "UI\ExtensionEmbeddedInspectorNet\commands\build.cmd"
+call :BUILDPROJECT "UI\ExtensionHelpMenuItemNet\commands\build.cmd"
 call :BUILDPROJECT "UI\ExtensionMainTabNet\commands\build.cmd"
 call :BUILDPROJECT "UI\ExtensionManageViewNet\commands\build.cmd"
 call :BUILDPROJECT "UI\ExtensionUtilityDialogWindowNet\commands\build.cmd"

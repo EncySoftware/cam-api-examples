@@ -1,0 +1,12 @@
+{
+	"type": "CSharp",
+	"project_path": "../ExtensionHelpMenuItemNet.csproj",
+	"sources": [
+		"../*.cs",
+		"../*.xaml",
+		"../*.csproj",
+		"../*.png",
+		"../json.cs",
+		"*.json"
+	]
+}

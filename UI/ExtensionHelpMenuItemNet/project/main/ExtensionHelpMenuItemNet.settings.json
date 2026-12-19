@@ -1,0 +1,16 @@
+{
+    "name": "Quick start in the help menu by C#",
+    "description": "Item of its own in the help menu of the main window, which opens a quick start window with links about the CAM API, by C#",
+    "module_path": "${extensionJsonFolder}/ExtensionHelpMenuItemNet.dll",
+    "extensions": [
+        {
+            "help_menu_item": {
+                "id": "Extension.HelpMenuItem.Net",
+                "name": "Quick start in the help menu by C#",
+                "caption": "Quick start with the CAM API (C#)",
+                "hint_text": "Links to the documentation, the lessons and the examples of the CAM API",
+                "icon_path": "HelpMenuItemIcon.png"
+            }
+        }
+    ]
+}
