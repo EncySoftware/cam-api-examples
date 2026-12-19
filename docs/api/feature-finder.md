@@ -373,16 +373,15 @@ public class FeatureFinderUpdatedHandler : ICamApiEventHandler, ICamApiHandlerFe
 
 // register (typically when opening your window)
 var handler = new FeatureFinderUpdatedHandler();
-var events  = new ListString();
-events.Add(typeof(ICamApiHandlerFeatureFinderUpdated).GUID.ToString("B"));
+var events  = new ListString();   // empty: every event the handler implements
 projectCom.Invoke(p => p.RegisterHandler("MyPlugin.FeatureFinder", handler, events, out _));
 
 // ... later, when tearing down:
 projectCom.Invoke(p => p.UnregisterHandler("MyPlugin.FeatureFinder", out _));
 ```
 
-The `events` list holds the GUIDs of the handler interfaces your object implements (an empty
-`ListString` registers all of them). `handlerIdent` is the identifier you pass to
+Pass an empty `events` list: the handler gets every event whose handler interface your object
+implements. A GUID or an interface name in the list matches no event. `handlerIdent` is the identifier you pass to
 `RegisterHandler` and receive back in the callback, so one handler can disambiguate multiple
 registrations. See [application.md](application.md#application-event-handlers) for the general
 event registration pattern.

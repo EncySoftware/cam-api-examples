@@ -109,7 +109,7 @@ if (themeCom != null)
 
 ## Application Event Handlers
 
-All handlers are registered via `ICamApiApplication.RegisterHandler`. The `events` parameter is an `IListString` containing the interface names (GUIDs also accepted) of the handler interfaces your object implements.
+All handlers are registered via `ICamApiApplication.RegisterHandler`. Pass an empty `IListString` as `events`: the handler gets every event whose handler interface your object implements. A list that is not empty keeps only the events whose names it lists; a GUID or an interface name matches no event, and the handler gets nothing.
 
 Your handler class must also implement `ICamApiEventHandler` (which exposes `GetAsyncMode`). When `GetAsyncMode` returns `true` (default), the CAM application fires the event asynchronously and does not wait for your handler to finish.
 
@@ -148,8 +148,7 @@ public class MyHandler : ICamApiEventHandler, ICamApiHandlerApplicationAfterLoad
 // Registration (e.g. inside IExtensionGlobal.OnSCInitializing):
 using var appCom = ComWrapper.Create(applicationSingleton.GetApplication(out _));
 var handler = new MyHandler();
-var events = new ListString();
-events.Add(typeof(ICamApiHandlerApplicationAfterLoadProject).GUID.ToString("B"));
+var events = new ListString();   // empty: every event MyHandler implements
 appCom.Invoke(app => app.RegisterHandler("my-handler-id", handler, events, out _));
 ```
 
