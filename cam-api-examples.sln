@@ -33,6 +33,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityGeometryMod
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDMakerExampleNet", "Geometry\OSDMakerExampleNet\OSDMakerExampleNet.csproj", "{99793959-8247-409C-AFFD-267DF4D867C0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionOpenProjectAsTemplateNet", "Project\ExtensionOpenProjectAsTemplateNet\project\main\ExtensionOpenProjectAsTemplateNet.csproj", "{B4C2307E-69E6-4E54-9E8E-11EA9413B02D}"
+EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "MachiningTools", "MachiningTools", "{A35F039D-AC19-402C-A7CC-AD5BE88C51B8}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MachiningToolsCreateExampleNet", "MachiningTools\MachiningToolsCreateExampleNet\MachiningToolsCreateExampleNet.csproj", "{4CCB9AE8-C6B7-497B-8DF6-B3F1E2465CE4}"
@@ -121,6 +123,10 @@ Global
 		{99793959-8247-409C-AFFD-267DF4D867C0}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{99793959-8247-409C-AFFD-267DF4D867C0}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{99793959-8247-409C-AFFD-267DF4D867C0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4C2307E-69E6-4E54-9E8E-11EA9413B02D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4C2307E-69E6-4E54-9E8E-11EA9413B02D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4C2307E-69E6-4E54-9E8E-11EA9413B02D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4C2307E-69E6-4E54-9E8E-11EA9413B02D}.Release|Any CPU.Build.0 = Release|Any CPU
 		{4CCB9AE8-C6B7-497B-8DF6-B3F1E2465CE4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{4CCB9AE8-C6B7-497B-8DF6-B3F1E2465CE4}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4CCB9AE8-C6B7-497B-8DF6-B3F1E2465CE4}.Release|Any CPU.ActiveCfg = Release|Any CPU

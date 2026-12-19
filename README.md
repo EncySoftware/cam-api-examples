@@ -29,6 +29,7 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 ### Project data
 
 - [**Project order card**](./Project/ExtensionProjectSaveLoadNet/README.md): save/load an extension-owned JSON document with CopyOnWrite.
+- [**Project opened as a template**](./Project/ExtensionOpenProjectAsTemplateNet/project/main/README.md): open a project file and detach the project from it, so Save asks for a new path.
 
 ### Quick-start examples
 - **Empty extension template** - [**ExtensionEmptyNet**](./ExtensionEmpty/ExtensionEmptyNet/project/main/README.md)  

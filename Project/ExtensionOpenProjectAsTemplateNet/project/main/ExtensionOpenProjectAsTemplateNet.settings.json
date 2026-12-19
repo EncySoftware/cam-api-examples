@@ -1,0 +1,14 @@
+{
+    "name": "Open a project as a template by C#",
+    "description": "Opens a project file as a template: the project gets the content of the file, and Save asks for a new path instead of writing over the file, by C#",
+    "module_path": "${extensionJsonFolder}/ExtensionOpenProjectAsTemplateNet.dll",
+    "extensions": [
+        {
+            "utility": {
+                "name": "Open a project as a template by C#",
+                "caption": "Open a project as a template (C#)",
+                "id": "Extension.OpenProjectAsTemplate.Net"
+            }
+        }
+    ]
+}

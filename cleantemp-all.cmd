@@ -41,6 +41,7 @@ call :CLEANTEMPPROJECT "Operation\ExtensionOperationSimpleNet\commands\cleantemp
 call :CLEANTEMPPROJECT "Operation\ExtensionOperationWeldSeamNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "PLMIntegration\PLMExtensionDelphi\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "PLMIntegration\PLMExtensionNet\commands\cleantemp.cmd"
+call :CLEANTEMPPROJECT "Project\ExtensionOpenProjectAsTemplateNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "Project\ExtensionUtilityExportInformationNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "ProjectMachine\ExtensionUtilityProjectMachineInfoNet\commands\cleantemp.cmd"
 call :CLEANTEMPPROJECT "ProjectMachine\MachinePropsChangeNet\commands\cleantemp.cmd"
