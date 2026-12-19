@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityMessageBoxN
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionGlobalNet", "ExtensionGlobal\ExtensionGlobalNet\project\main\ExtensionGlobalNet.csproj", "{1F50F2B2-0B6A-4BA8-A009-17580376AEA2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionWelcomeNet", "ExtensionGlobal\ExtensionWelcomeNet\project\main\ExtensionWelcomeNet.csproj", "{DC1B47ED-38D4-4F50-A6C1-BE3B6657FE15}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionUtilityDialogWindowNet", "UI\ExtensionUtilityDialogWindowNet\project\main\ExtensionUtilityDialogWindowNet.csproj", "{528D7637-B59E-4A3A-A1A7-3EF031209BAA}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ExtensionHelpMenuItemNet", "UI\ExtensionHelpMenuItemNet\project\main\ExtensionHelpMenuItemNet.csproj", "{379B3226-87B2-4BC1-BE50-0E374B1739FA}"
@@ -95,6 +97,10 @@ Global
 		{1F50F2B2-0B6A-4BA8-A009-17580376AEA2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1F50F2B2-0B6A-4BA8-A009-17580376AEA2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1F50F2B2-0B6A-4BA8-A009-17580376AEA2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DC1B47ED-38D4-4F50-A6C1-BE3B6657FE15}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DC1B47ED-38D4-4F50-A6C1-BE3B6657FE15}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DC1B47ED-38D4-4F50-A6C1-BE3B6657FE15}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DC1B47ED-38D4-4F50-A6C1-BE3B6657FE15}.Release|Any CPU.Build.0 = Release|Any CPU
 		{528D7637-B59E-4A3A-A1A7-3EF031209BAA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{528D7637-B59E-4A3A-A1A7-3EF031209BAA}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{528D7637-B59E-4A3A-A1A7-3EF031209BAA}.Release|Any CPU.ActiveCfg = Release|Any CPU

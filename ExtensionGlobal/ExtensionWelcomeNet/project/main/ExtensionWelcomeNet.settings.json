@@ -1,0 +1,13 @@
+{
+    "name": "Welcome on the first start by C#",
+    "description": "Greets the user with a notification on the first start of ENCY in the profile and when the version of ENCY changes, by C#",
+    "module_path": "${extensionJsonFolder}/ExtensionWelcomeNet.dll",
+    "extensions": [
+        {
+            "Global": {
+                "name": "Welcome on the first start by C#",
+                "id": "Extension.Welcome.Net"
+            }
+        }
+    ]
+}

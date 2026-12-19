@@ -16,6 +16,7 @@
 		"../ExtensionEmpty/ExtensionEmptyDelphi/project/main/.stbuild/ExtensionEmptyDelphiProject.json",
 		"../ExtensionEmpty/ExtensionEmptyNet/project/main/.stbuild/ExtensionEmptyNetProject.json",
 		"../ExtensionGlobal/ExtensionGlobalNet/project/main/.stbuild/ExtensionGlobalNetProject.json",
+		"../ExtensionGlobal/ExtensionWelcomeNet/project/main/.stbuild/ExtensionWelcomeNetProject.json",
 		"../ExtensionOperationPopup/ExtensionOperationPopupNet/project/main/.stbuild/ExtensionOperationPopupNetProject.json",
 		"../ExtensionOperationPopup/ExtensionOperationPopupOnChangeNet/project/main/.stbuild/ExtensionOperationPopupOnChangeNetProject.json",
 		"../ExtensionUtility/ExtensionLicenseInfoNet/project/main/.stbuild/ExtensionLicenseInfoNetProject.json",

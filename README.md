@@ -37,6 +37,8 @@ To do this just **run addNugetSources.cmd** script from the root of this reposit
 - **Global extension template** - [**ExtensionGlobalNet**](./ExtensionGlobal/ExtensionGlobalNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionglobal.mp4)
 
+- **Greeting on the first start of ENCY in the profile and after a change of the version** - [**ExtensionWelcomeNet**](./ExtensionGlobal/ExtensionWelcomeNet/project/main/README.md)
+
 - **Utility extension template** - [**ExtensionUtilityNet**](./ExtensionUtility/ExtensionUtilityNet/project/main/README.md)  
 [**Demo movie**](https://learn.encycam.com/examples/Extensionutility.mp4)
 
