@@ -9,7 +9,7 @@ The role interfaces an extension implements (its *entry points*) and the context
 | IDL library | Entry-point interfaces |
 |---|---|
 | `CAMAPI.Extensions` | `IExtension`, `IExtensionFactory`, `IExtensionGlobal`, `IExtensionLazyUnloadable`, `IExtensionToProjectSerializer`, `IExtensionLibraryBuilder`, every `IExtensionTypeInfo…` description |
-| `CAMAPI.Application` | `IExtensionUtility`, `IExtensionUtilityRunner`, `IExtensionMainTab`, `IExtensionModelFormerItems`, `IExtensionMacroBuilder` |
+| `CAMAPI.Application` | `IExtensionUtility`, `IExtensionUtilityRunner`, `IExtensionMainTab`, `IExtensionHelpMenuItem`, `IExtensionModelFormerItems`, `IExtensionMacroBuilder` |
 | `CAMAPI.TechnologyForm` | `IExtensionOperationPopup` |
 | `CAMAPI.GeometryModelForm` | `IExtensionGeomModelNodePopup` |
 | `CAMAPI.TechOperation` | `ICamApiTechOperationSolver`, `IExtensionGeomCLDataConverter` |
@@ -761,6 +761,7 @@ reference.
 | `IExtensionTypeInfoGeomCLDataConverter` | `geom_cldata_converter` | `IExtensionGeomCLDataConverter` | `ICamApiTechOperation*` + downstream `ICamApiCLDReceiver*` |
 | `IExtensionTypeInfoNCFilesExporter` | `nc_files_exporter` | `IExtensionNCFilesExporter` | target index, `ICamApiNCGenerationResults*` |
 | `IExtensionTypeInfoMainTab` | `main_tab` | `IExtensionMainTab` | `IExtensionMainTabContext` |
+| `IExtensionTypeInfoHelpMenuItem` | `help_menu_item` | `IExtensionHelpMenuItem` | `IExtensionHelpMenuItemContext` |
 | `IExtensionTypeInfoModelFormerItems` | — (group `model_former_items`) | `IExtensionModelFormerItems` | `IExtensionModelFormerItemsContext` |
 | `IExtensionTypeInfoToProjectSerializer` | `project_save_load` | `IExtensionToProjectSerializer` | save / load / initialization / finalization contexts |
 | `IExtensionTypeInfoLibraryBuilder` | — (group `library_builder`) | `IExtensionLibraryBuilder` | nothing |
@@ -1007,6 +1008,53 @@ included. `MainTabPageHost` (DotnetHelper) does all of this: `MainTabPageHost.Cr
 takes only the handle, and its `CamApplication` then throws. Walkthrough:
 [IExtensionMainTab in the guide](../general/extension-entry-points.md#iextensiontypeinfomaintab--iextensionmaintab).
 Example: [`ExtensionMainTab.cs`](../../UI/ExtensionMainTabNet/project/main/ExtensionMainTab.cs).
+
+### IExtensionHelpMenuItem
+
+An item of its own in the help menu of the main window (in prime — the button with the arrow at the
+right of the title bar, hint **Context Help**), after the built-in items; the items
+of several extensions go as `IExtensionManager.GetExtensionTypeInfos` gives them, a greater priority
+first. `IExtensionHelpMenuItem` and `IExtensionHelpMenuItemContext` are declared in `CAMAPI.Application`,
+the description `IExtensionTypeInfoHelpMenuItem` in `CAMAPI.Extensions`.
+
+ENCY shows the item from `IExtensionTypeInfoHelpMenuItem` without loading the extension, loads the
+extension when the user clicks the item, calls `Run` on the main thread and frees the extension after
+the call. An extension whose window stays open after `Run` implements `IExtensionLazyUnloadable`, as a
+utility does. While ENCY runs as a tab of prime, the help menu of prime shows the items of the extensions
+of the ENCY of the current tab: on the start page, before a project is opened or created, the help menu
+has no items of extensions. ENCY without prime shows them in its own help menu.
+
+| Member | Description |
+|---|---|
+| `Run(Context, out ResultStatus)` | The user has clicked the item. `rsError` comes to the user as the notification **Help menu item** |
+
+`IExtensionHelpMenuItemContext`: `CamApplication` (`ICamApiApplication*`). The context lives only during
+the call: keep the objects taken from it, not the context itself.
+
+`IExtensionTypeInfoHelpMenuItem` — the `help_menu_item` object of the settings file: `Caption` (`caption`,
+the text of the item; the id when empty), `HintText` (`hint_text`), `IconPath` (`icon_path`, relative to the
+folder of the library; empty — no icon). Helpers: `ExtensionTypeInfoHelpMenuItemHelper`
+(`GetCaption` / `SetCaption`, `GetHintText` / `SetHintText`, `GetIconPath` / `SetIconPath`) on the wrapper
+`AsHelpMenuItem()` gives from an `IExtensionTypeInfo`.
+
+```json
+"extensions": [
+    {
+        "help_menu_item": {
+            "id": "Extension.HelpMenuItem.Net",
+            "name": "Quick start in the help menu by C#",
+            "caption": "Quick start with the CAM API (C#)",
+            "hint_text": "Links to the documentation, the lessons and the examples of the CAM API",
+            "icon_path": "HelpMenuItemIcon.png"
+        }
+    }
+]
+```
+
+The main window lists the items (`ICamApiMainFormUiInfo.GetUiHelpMenuItems`) and clicks one from code
+(`ICamApiApplicationMainForm.RunHelpMenuItem`) — see
+[ui.md → ICamApiMainFormUiInfo](ui.md#icamapimainformuiinfo--ui-state-snapshot). Example:
+[`UI/ExtensionHelpMenuItemNet`](../../UI/ExtensionHelpMenuItemNet/project/main/README.md).
 
 ### IExtensionModelFormerItems
 

@@ -18,6 +18,7 @@ Every plugin class must implement **`IExtension`** (to carry metadata) plus exac
 | Implement a custom toolpath calculation algorithm | `ICamApiTechOperationSolver` |
 | Post-process (transform) CLD toolpath data after calculation | `IExtensionGeomCLDataConverter` |
 | Add a tab of your own to the main window, next to Model / Machining / Simulation | `IExtensionMainTab` |
+| Add an item of your own to the help menu of the main window | `IExtensionHelpMenuItem` |
 
 ---
 
@@ -493,6 +494,58 @@ The active tab: `ICamApiApplicationMainForm.ActiveMainTabId` (`"model"`, `"machi
 > **Direct access (IDL):** `IExtensionMainTab.CreatePage / OnShow / OnHide / DestroyPage(IExtensionMainTabContext*, out TResultStatus)`
 
 **Example:** [`UI/ExtensionMainTabNet/project/main/ExtensionMainTab.cs`](../../UI/ExtensionMainTabNet/project/main/ExtensionMainTab.cs)
+
+---
+
+### IExtensionTypeInfoHelpMenuItem → IExtensionHelpMenuItem
+
+**Use when:** the extension needs an item of its own in the help menu of the main window — a quick start, a lesson, the help of the extension. The item goes after the built-in items. In prime the help menu is the button with the arrow at the right of the title bar, left of **Minimize** (hint **Context Help**); it shows the items of the extensions only while a CAM tab is open — on the start page, before a project is opened or created, there are none.
+
+**JSON type info fields (`"help_menu_item"`):** `id`, `name`, `caption` (text of the item; the id when empty), `hint_text`, `icon_path` (relative to the folder of the library, empty — no icon).
+
+**Lifetime:** ENCY shows the item without loading the extension, loads the extension when the user clicks the item, calls `Run` on its main thread and frees the extension after the call. A window that stays open after `Run` needs [`IExtensionLazyUnloadable`](#iextensionlazyunloadable), as for a utility.
+
+**Context received:** `IExtensionHelpMenuItemContext` — `CamApplication`. The context lives only during the call. `IExtensionHelpMenuItem` and its context are declared in `CAMAPI.Application`, not `CAMAPI.Extensions`.
+
+**Implementation:**
+
+```csharp
+public class HelpItem : IExtension, IExtensionHelpMenuItem, IExtensionLazyUnloadable
+{
+    private readonly ExtensionWindowLazyUnloadable _windowManager = new();
+
+    public IExtensionInfo? Info { get; set; }
+
+    public bool CanUnload
+    {
+        get => _windowManager.CanUnload;
+        set { }
+    }
+
+    public void Run(IExtensionHelpMenuItemContext context, out TResultStatus resultStatus)
+    {
+        resultStatus = default;
+        try
+        {
+            using var applicationCom = ComWrapper.Create(context.CamApplication);
+            _windowManager.SetOwnerHandle(applicationCom);
+            _windowManager.ShowWindow(() => new QuickStartWindow());
+        }
+        catch (Exception e)
+        {
+            // ENCY shows it to the user as the notification "Help menu item"
+            resultStatus.Code = TResultStatusCode.rsError;
+            resultStatus.Description = e.Message;
+        }
+    }
+}
+```
+
+From code: `ICamApiMainFormUiInfo.GetUiHelpMenuItems` lists the items (helper `uiInfoCom.GetHelpMenuItems()`), `ICamApiApplicationMainForm.RunHelpMenuItem(id)` clicks one the way the user does.
+
+> **Direct access (IDL):** `IExtensionHelpMenuItem.Run(IExtensionHelpMenuItemContext*, out TResultStatus)`
+
+**Example:** [`UI/ExtensionHelpMenuItemNet/project/main/ExtensionHelpMenuItem.cs`](../../UI/ExtensionHelpMenuItemNet/project/main/ExtensionHelpMenuItem.cs)
 
 ---
 

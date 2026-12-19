@@ -372,6 +372,7 @@ context:
 | `GetFirstImportedFileName()` | `string` | First imported file name |
 | `GetInstanceTagText()` | `string` | Text of the instance tag set through the API; empty when none is set |
 | `GetInstanceTagColor()` | `int` | Background color of the instance tag; undefined when the text is empty |
+| `GetUiHelpMenuItems()` | `ICamIpcMainFormUiHelpMenuItems*` | Items of the enabled `help_menu_item` extensions in the help menu: `GetCount()`, `GetItem(index)` → `ICamIpcMainFormUiHelpMenuItem` (`GetId()`, `GetCaption()`, `GetHintText()`, `GetIconFile()`), as in [CAMAPI](../api/ui.md#icamapimainformuiinfo--ui-state-snapshot). Helper `GetHelpMenuItems()` → `IReadOnlyList<HelpMenuItemInfo>`; `ICamIpcApplicationMainForm.RunHelpMenuItem(extensionId, ctx)` (helper `RunHelpMenuItem(extensionId)`) clicks an item the way the user does and returns when its `Run` returns |
 
 While ENCY is parked in Prime, `ApplicationMainFormUiInfoChanged` comes after a change of the
 instance tag (including when it clears itself after its owner exits; changes close together come as

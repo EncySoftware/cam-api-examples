@@ -72,6 +72,7 @@ Rectangle in integer pixels; the coordinate system depends on the member that pr
 | `ScreenToClient(r) → TCamApiRect` | Translates a rectangle from screen coordinates to main-window client coordinates. Helper: `mainFormCom.ScreenToClient(r)` |
 | `SetActiveMainTab(tabId, out TResultStatus)` | Makes the main tab with that id active, as the user does. `tabId` is `"model"`, `"machining"`, `"simulation"` or the id of a `main_tab` extension. The synchronous handlers of `ICamApiHandlerApplicationMainFormActiveMainTabChanged` are called before the call returns; if the tab is already active, nothing happens and no event comes. `rsError`, and the active tab stays, when there is no such tab, the main tabs are locked now (a project is being opened, the toolpath is being calculated, a modal window is open, the tab is being switched), or the tab has not become active. Helper: `mainFormCom.SetActiveMainTab(tabId)` |
 | `GetTechnologyForm(out TResultStatus) → ICamApiTechnologyForm*` | UI of the technology. `ICamApiTechnologyForm` has no members in this API version. Helper: `mainFormCom.GetTechnologyForm()` |
+| `RunHelpMenuItem(extensionId, out TResultStatus)` | Clicks the item of a `help_menu_item` extension in the help menu the way the user does: ENCY loads the extension, calls `IExtensionHelpMenuItem.Run` and frees the extension; the call returns when `Run` returns. ENCY shows a failure in its notifications, as after the click; a library refused for want of a license offers its page in the Extension Store. `rsError` when there is no enabled `help_menu_item` extension with the id, the extension is not loaded, or its `Run` fails. The ids are those of [`GetUiHelpMenuItems`](#icamapimainformuiinfo--ui-state-snapshot). Helper: `mainFormCom.RunHelpMenuItem(extensionId)` |
 | `RegisterHandler(handlerIdent, handler, events, out TResultStatus)` / `UnregisterHandler(handlerIdent, out TResultStatus)` | Subscribe to / unsubscribe from the main-window events — see [below](#main-form-event-handlers). Helper: `mainFormCom.UnregisterHandler(handlerIdent)` |
 
 ### Methods — project management (UI-level)
@@ -205,6 +206,7 @@ Returned by `GetUiInfo()`. All members are read-only functions:
 | `GetFirstImportedFileName()` | `string` | Name of the first imported file |
 | `GetInstanceTagText()` | `string` | Text of the [instance tag](#icamapiinstancetag) set through the API, shown in the tab header while the tab of this instance is current; empty when none is set. Helper: `uiInfoCom.GetInstanceTagText()` |
 | `GetInstanceTagColor()` | `int` | Background color of the instance tag (`ICamApiInstanceTag.Color`); undefined when `GetInstanceTagText` is empty. Helper: `uiInfoCom.GetInstanceTagColor()` |
+| `GetUiHelpMenuItems()` | `ICamApiMainFormUiHelpMenuItems*` | Items of the enabled `help_menu_item` extensions in the help menu, in the order `IExtensionManager.GetExtensionTypeInfos` gives them (see below). Helper: `uiInfoCom.GetHelpMenuItems()` |
 
 While the instance runs as a tab of the main window, `ApplicationMainFormUiInfoChanged` comes after
 a change of the instance tag too, including when the tag clears itself after its owner exits;
@@ -215,6 +217,22 @@ is not raised for the tag: read `ICamApiInstanceTag.Text`.
 Each `ICamApiMainFormUiPLMInfoItem` has `GetCaption() → string` (UI caption), `GetConnected() → bool`
 (UI connected state), `GetSupportPrj() → bool` (the connection supports projects) and
 `GetConnectionId() → int64` (the id the PLM methods above take). No helper — call via `Invoke`.
+
+`ICamApiMainFormUiHelpMenuItems` — `GetCount() → int`, `GetItem(index) → ICamApiMainFormUiHelpMenuItem*`. Each
+`ICamApiMainFormUiHelpMenuItem` has `GetId() → string` (the `IExtensionTypeInfo.Id` of the extension, the id
+`RunHelpMenuItem` takes), `GetCaption() → string` (`IExtensionTypeInfoHelpMenuItem.Caption`, the id when the caption
+is empty), `GetHintText() → string` and `GetIconFile() → string` (full path to the icon; empty — no icon). The helper
+`uiInfoCom.GetHelpMenuItems()` reads them all into `IReadOnlyList<HelpMenuItemInfo>` (`Id`, `Caption`, `HintText`,
+`IconFile`). While the instance runs as a tab of prime, the help menu of prime shows these items for the tab of this
+instance, and `ApplicationMainFormUiInfoChanged` comes after the `help_menu_item` extensions change. The entry point is
+described in [entry-points.md → IExtensionHelpMenuItem](entry-points.md#iextensionhelpmenuitem).
+
+```csharp
+using var uiInfoCom = mainFormCom.GetUiInfo();
+foreach (var item in uiInfoCom.GetHelpMenuItems())
+    Console.WriteLine($"{item.Id}: {item.Caption}");
+mainFormCom.RunHelpMenuItem("Extension.HelpMenuItem.Net");   // as the user clicks the item; throws when Run fails
+```
 
 ### TProjectSaveMode and TCloudProjectState
 
