@@ -463,13 +463,40 @@ Over IPC the rule object is **live over the operation**: mutate its commands in 
 call `ApplyApproachRuleAsCustom` / `ApplyReturnRuleAsCustom` to commit. There is nothing to
 pass back, because the rule you edited *is* the operation's list.
 
+The order is `GetReturnRule()` (`GetApproachRule()`) → edit the commands (`Clear`,
+`AddCommand`, `SetAxisValue` / `SetAxisAuto` / `SetAxisUnset`) → `ApplyReturnRuleAsCustom()`
+(`ApplyApproachRuleAsCustom()`). Call `Apply…AsCustom` **after** the edits: edits without it
+show when the commands are read back, but reach neither the rule of the operation nor the
+calculation. `Apply…AsCustom` puts the rule into the operation at once, and an operation that is
+already calculated rebuilds that transition at once.
+
+A return by PHYSICGOTO to Z = 500, the other axes unset:
+
 ```csharp
-using var ruleCom = operationCom.GetApproachRule();
-using var cmdCom  = ruleCom.AddCommand((int)TCamApiApproachReturnPositionType.aprtGoto);
-cmdCom.SetAxisValue(2, 50.0);                 // Z = 50
-cmdCom.SetAxisAuto(0);                        // X from the operation's final position
-operationCom.ApplyApproachRuleAsCustom();     // commit
+using (var ruleCom = opCom.GetReturnRule())
+{
+    ruleCom.Clear();
+    using var cmdCom = ruleCom.AddCommand((int)TCamApiApproachReturnPositionType.aprtPhysicGoto);
+    for (var i = 0; i < cmdCom.AxisCount(); i++)
+    {
+        if (cmdCom.GetAxisId(i) == "Z")
+            cmdCom.SetAxisValue(i, 500);
+        else
+            cmdCom.SetAxisUnset(i);
+    }
+}
+opCom.ApplyReturnRuleAsCustom();
 ```
+
+The same rule as text — `ApproachRule` / `ReturnRule` have no helper over IPC:
+
+```csharp
+opCom.Invoke(op => op.ReturnRule = "G53 Z(500)");
+```
+
+The accepted values, what happens to text that does not parse as a rule, and how to set a
+custom rule in ENCY 3.4.1 are in
+[`../api/project.md`](../api/project.md#approach-and-return-rules).
 
 `ICamIpcApproachReturnRule`: `GetCommandCount`, `GetCommand(index)`,
 `AddCommand(positionType)`, `DeleteCommand(index)`, `Clear` — all with `ctx`. Helpers:

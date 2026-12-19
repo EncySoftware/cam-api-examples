@@ -25,6 +25,7 @@ Covered elsewhere:
 2. [ICamApiTechnologist](#icamapitechnologist)
 3. [ICamApiOperationCatalog — "New operation" window catalogs](#icamapioperationcatalog--new-operation-window-catalogs)
 4. [ICamApiTechOperation](#icamapitechoperation)
+   - [Approach and return rules](#approach-and-return-rules)
    - [Material removal graph — ICamApiVolumeRemovalGraph](#material-removal-graph--icamapivolumeremovalgraph)
 5. [ICamApiTechOperationIterator](#icamapitechoperationiterator)
 6. [ICamApiTechOperationType / ICamApiTechOperationTypeIterator](#icamapitechoperationtype--icamapitechoperationtypeiterator)
@@ -506,7 +507,7 @@ status flags, model formers, approach/retract rules, and more.
 | `operationCom.SaveToXmlProp()` | `ComWrapper<IST_XMLPropPointer>` | Operation properties saved to an XML structure |
 | `operationCom.LoadFromXmlProp(xmlProp)` | `void` | Update the operation properties from XML — its own `XMLProp` or the `XMLProp` of another operation |
 | `operationCom.GetPropIterator(pageId)` | `ComWrapper<IST_CustomPropIterator>` | Iterate the typed properties of the operation on a given page |
-| `operationCom.ApproachRule()` | `string` | Approach move before the operation start (see format below) |
+| `operationCom.ApproachRule()` | `string` | Approach move before the operation start — see [Approach and return rules](#approach-and-return-rules) |
 | `operationCom.SetApproachRule(value)` | `void` | Set the approach move rule |
 | `operationCom.ReturnRule()` | `string` | Return move after the operation end |
 | `operationCom.SetReturnRule(value)` | `void` | Set the return move rule |
@@ -540,7 +541,13 @@ The model formers are detailed in
 **`TCamApiOperationCSType`:** `ocsMill` (0) — milling coordinate system; `ocsLathe` (1) — turning
 coordinate system.
 
-**Approach/retract rule format.** The string value is a CLData line; the IDL lists these formats:
+### Approach and return rules
+
+`ApproachRule` / `ReturnRule` (helpers `ApproachRule()` / `SetApproachRule(value)`,
+`ReturnRule()` / `SetReturnRule(value)`) take either a reference to a rule or a custom rule as
+text.
+
+**A reference to a rule:**
 
 | Value | Approach (`ApproachRule`) | Return (`ReturnRule`) |
 |---|---|---|
@@ -549,7 +556,35 @@ coordinate system.
 | `[FromRoot]` | Approach from the root position | Retract to the safe position |
 | `[SHORT]` | Short approach | Short retract |
 | `[Default]` | Default approach | Default retract |
-| `G53 A1(2) A2(3) A3(4) A4(5) A5(6) A6(7) E1(1)` | Custom approach by absolute axis positions in the machine coordinate system | Custom retract by absolute axis positions in the machine coordinate system |
+
+`[Default]` stays `[Default]` in the operation; the actual rule is resolved from the neighbouring
+operations when the transition is calculated.
+
+**A custom rule as text** — a CLData line, for example `G53 Z(500)`, or for a robot
+`G53 A1(1) A2(28) A3(128) A4(180) A5(112) A6(0)` (PHYSICGOTO by machine axes).
+
+```csharp
+opCom.SetApproachRule("[AUTO]");
+opCom.SetReturnRule("G53 Z(500)");
+opCom.SetApproachRule("G53 A1(1) A2(28) A3(128) A4(180) A5(112) A6(0)");
+```
+
+- The new rule goes into the operation at once; an operation that is already calculated
+  rebuilds that transition at once.
+- Text that does not parse as a rule (an unclosed parenthesis, unknown words) is not set: the
+  previous rule stays and the error is written to the CAM log. The setter raises no exception
+  and has no status.
+
+> **ENCY 3.4.1.** Neither `ApproachRule` / `ReturnRule` nor the command list below sets a custom
+> rule there — write it into the operation's XML properties: `Leads.AppRetGroup.Return.Rule`
+> for the return, `Leads.AppRetGroup.Approach.Rule` for the approach (see
+> [Reading and writing XML properties](#reading-and-writing-xml-properties)):
+>
+> ```csharp
+> using var xmlPropCom = opCom.XMLProp();
+> xmlPropCom.SetStr("Leads.AppRetGroup.Return.Rule", "G53 Z(500)");
+> opCom.LoadFromXmlProp(xmlPropCom);
+> ```
 
 ### Custom approach/return as a command list
 
@@ -593,7 +628,14 @@ bool wasCustom = operationCom.Invoke(op =>
 `GetApproachRuleIsCustom` / `GetReturnRuleIsCustom` return **whether** the transition is
 currently custom, and always hand back a rule seeded from the current transition — so the
 same call works for "edit the existing custom rule" and "start from what Auto produced".
-Nothing is persisted until the matching `Set…IsCustom`.
+
+The order is `Get…RuleIsCustom` → edit the commands (`Clear`, `AddCommand`, `SetAxisValue` /
+`SetAxisAuto` / `SetAxisUnset`) → `Set…RuleIsCustom`. Call `Set…RuleIsCustom` **after** the
+edits: edits without it show when the commands are read back, but reach neither the rule of the
+operation nor the calculation. `Set…RuleIsCustom` puts the rule into the operation at once, and
+an operation that is already calculated rebuilds that transition at once. It takes only the rule
+returned by the same operation for the same transition; any other rule fails through
+`ResultStatus`.
 
 **`ICamApiApproachReturnRule`:** `GetCommandCount`, `GetCommand(index)`,
 `AddCommand(positionType)` (appends, returns the new command), `DeleteCommand(index)`, `Clear`.
