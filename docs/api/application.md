@@ -854,10 +854,12 @@ application keeps its notifications too. One object for the application:
 | `GetList(out ResultStatus) → ICamApiNotificationList*` | `GetList()` | The notifications at the moment of the call, in the order of their keys. Every call takes a new snapshot. `rsError` and `null` when the snapshot could not be made |
 | `GetByKey(Key, out ResultStatus) → ICamApiNotification*` | `GetByKey(key)` (throws) / `TryGetByKey(key, out status)` (returns `null`) | The notification with the key, as it is now. `rsError` when there is no such notification: the key is unknown, the user has cleared it, or it came again and has a new key |
 | `Add(EventType, Header, Body, Centered, out ResultStatus) → integer` | `Add(eventType, header, body, centered = false)` | Shows a notification and returns its key — see below |
+| `PopupsEnabled` (property, read and write) | `PopupsEnabled()` / `SetPopupsEnabled(value)` | New notifications pop up — see [Turning popups off](#turning-popups-off) |
 
 **`Add`** shows a notification to the user as ENCY shows its own: a card in the corner of the 3D view
 (`Centered = false`) or in the middle of it until the user presses a mouse button
-(`Centered = true`), and an item of the list under the bell; the log gets it too.
+(`Centered = true`), unless [`PopupsEnabled`](#turning-popups-off) is `false`, and an item of the list
+under the bell; the log gets it too.
 
 - A notification with the same header and body as one in the list adds no item: it raises its
   `Count` and gets a new key.
@@ -905,6 +907,36 @@ _notificationHandler = appCom.RegisterNotificationAddedHandler("my-bell-watch", 
     // null when the user has cleared it or it came again with another key
 });
 ```
+
+### Turning popups off
+
+`PopupsEnabled` decides whether new notifications pop up — as a card in the corner of the 3D view or in
+the middle of it. It is `true` by default, and ENCY does not keep it between starts. While it is `false`:
+
+- every new notification — ENCY's own, from `IExtensionLogger.Notify` or from `Add`, a card or a centered
+  one — goes only to the list under the bell: the user finds it there, and the bell counts it;
+- the notifications that were waiting to pop up when it became `false` (for example during a
+  calculation) do not pop up later, also after it becomes `true` again;
+- a card already on the screen stays.
+
+The flag is one for the whole ENCY, without a counter: whoever sets it last wins. An extension that
+turns popups off for the time of its own window — a tour, a lesson — turns them on again when the window
+closes, also when it fails; a change another extension makes meanwhile is overwritten.
+
+```csharp
+using var managerCom = appCom.GetNotificationManager();
+managerCom.SetPopupsEnabled(false);
+try
+{
+    // ... the window of the tour is open ...
+}
+finally
+{
+    managerCom.SetPopupsEnabled(true);
+}
+```
+
+> See: [`UI/ExtensionUtilityNotifyNet`](../../UI/ExtensionUtilityNotifyNet/project/main/README.md) — a utility whose window has the check box **New notifications pop up**.
 
 ---
 
