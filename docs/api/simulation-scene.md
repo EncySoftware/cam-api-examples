@@ -78,7 +78,7 @@ A registered handler reads the scene through its wrapper after the registering m
 ### RegisterHandler
 
 - `handler` implements `ICamApiEventHandler` and `ICamApiHandlerSimulationSceneChanged`, `ICamApiHandlerSimulationSceneFrame` or both ([§6](#6-events-and-frames)).
-- `events` names the events to get: `"SimulationScene_Changed"`, `"SimulationScene_Frame"`. An empty list means all of them. These are event names, not the interface names or GUIDs that `ICamApiApplication.RegisterHandler` takes.
+- `events` names the events to get: `"SimulationScene_Changed"`, `"SimulationScene_Frame"`. An empty list means all of them. These are event names; a GUID or an interface name matches no event.
 - Registering a `handlerIdent` again replaces its handler.
 - Registration runs on the main thread of the application; called on another thread, it waits for the main thread. The first registration collects the scene objects.
 - Fails, leaving nothing registered, when the scene cannot be shown (the project is not in millimetres, the simulation has more than one channel) or its objects cannot be collected.

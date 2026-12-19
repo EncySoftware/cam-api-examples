@@ -132,7 +132,7 @@ These methods trigger the same actions as the corresponding toolbar buttons, inc
 
 ### Main form event handlers
 
-Register these via `ICamApiApplicationMainForm.RegisterHandler` (same pattern as application events: the handler object implements `ICamApiEventHandler` plus the handler interfaces, and `events` lists the interface names or GUIDs — see [application.md → Application Event Handlers](application.md#application-event-handlers)). The active-tab event has a helper: `mainFormCom.RegisterActiveMainTabChangedHandler(handlerIdent, onChanged, async = false)` — keep the returned handler object referenced while subscribed, unsubscribe with `mainFormCom.UnregisterHandler(handlerIdent)`.
+Register these via `ICamApiApplicationMainForm.RegisterHandler` (same pattern as application events: the handler object implements `ICamApiEventHandler` plus the handler interfaces, and `events` is an empty list, so the handler gets every event it implements — see [application.md → Application Event Handlers](application.md#application-event-handlers)). The active-tab event has a helper: `mainFormCom.RegisterActiveMainTabChangedHandler(handlerIdent, onChanged, async = false)` — keep the returned handler object referenced while subscribed, unsubscribe with `mainFormCom.UnregisterHandler(handlerIdent)`.
 
 | Interface | Method | Fires when |
 |---|---|---|
