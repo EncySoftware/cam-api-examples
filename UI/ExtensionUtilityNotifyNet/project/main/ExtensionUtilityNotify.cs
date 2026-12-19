@@ -18,16 +18,19 @@ public class ExtensionUtilityNotify: IExtension, IExtensionUtility
     /// <inheritdoc />
     public IExtensionInfo? Info { get; set; }
     
-    private static string? AskUserForText()
+    /// <summary>
+    /// Text and the state of the checkbox "New notifications pop up" the user confirmed with OK; null on Cancel
+    /// </summary>
+    private static (string Text, bool PopupsEnabled)? AskUserForText(bool popupsEnabled)
     {
-        string? result = null;
+        (string Text, bool PopupsEnabled)? result = null;
 
         var thread = new Thread(() =>
         {
-            var window = new TextInputWindow();
+            var window = new TextInputWindow(popupsEnabled);
 
-            if (window.ShowDialog() == true)
-                result = window.UserInput;
+            if (window.ShowDialog() == true && window.UserInput != null)
+                result = (window.UserInput, window.PopupsEnabled);
         });
 
         thread.SetApartmentState(ApartmentState.STA);
@@ -36,17 +39,23 @@ public class ExtensionUtilityNotify: IExtension, IExtensionUtility
 
         return result;
     }
-    
+
     /// <inheritdoc />
     public void Run(IExtensionUtilityContext context, out TResultStatus resultStatus)
     {
         resultStatus = default;
         try
         {
-            var userText = AskUserForText();
-            if (userText == null)
+            using var applicationCom = ComWrapper.Create(context.CamApplication);
+            using var notificationsCom = applicationCom.GetNotificationManager();
+
+            var input = AskUserForText(notificationsCom.PopupsEnabled());
+            if (input == null)
                 return;
-            UIDialogs.Notify(TLogEventType.leInfo, "User input", userText);
+
+            // one flag for the whole ENCY: it stays as set until the next change or the restart of ENCY
+            notificationsCom.SetPopupsEnabled(input.Value.PopupsEnabled);
+            UIDialogs.Notify(TLogEventType.leInfo, "User input", input.Value.Text);
         }
         catch (Exception e)
         {

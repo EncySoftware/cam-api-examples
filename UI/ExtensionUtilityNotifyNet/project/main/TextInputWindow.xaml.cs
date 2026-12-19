@@ -3,7 +3,7 @@ using System.Windows;
 namespace ExtensionUtilityNotifyNet;
 
 /// <summary>
-/// Simple window to ask user for text input
+/// Simple window to ask user for text input and whether new notifications pop up
 /// </summary>
 public partial class TextInputWindow
 {
@@ -13,16 +13,24 @@ public partial class TextInputWindow
     public string? UserInput { get; private set; }
 
     /// <summary>
-    /// Simple window to ask user for text input
+    /// State of the checkbox "New notifications pop up" when the user clicked OK
     /// </summary>
-    public TextInputWindow()
+    public bool PopupsEnabled { get; private set; }
+
+    /// <summary>
+    /// Simple window to ask user for text input and whether new notifications pop up
+    /// </summary>
+    /// <param name="popupsEnabled">Initial state of the checkbox "New notifications pop up"</param>
+    public TextInputWindow(bool popupsEnabled)
     {
         InitializeComponent();
+        PopupsEnabledBox.IsChecked = popupsEnabled;
     }
 
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
         UserInput = InputBox.Text;
+        PopupsEnabled = PopupsEnabledBox.IsChecked == true;
         DialogResult = true;
         Close();
     }
