@@ -78,7 +78,7 @@ contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 |---|---|
 | `GetActiveProject(out TResultStatus) → ICamApiProject*` | Returns the active project, or `null` if none is open |
 | `GetExtensionManager(out TResultStatus) → IExtensionManager*` | Returns the extension manager — see [below](#iextensionmanager) |
-| `OpenProject(FileName, AddToReOpen, out TResultStatus)` | Closes the current project **without saving** and opens the file. `AddToReOpen = true` adds it to the list of recent projects, `false` leaves the list unchanged — in any session, also in a `/JOB_MODE` or console run |
+| `OpenProject(FileName, AddToReOpen, out TResultStatus)` | Opens the file in place of the current project, as the user does — see [Opening a project](#opening-a-project) |
 | `SaveCurrentProject(FileName, out TResultStatus)` | Saves the active project; an empty string overwrites the current file, a path saves a copy |
 | `ExportCurrentProject(TargetFileName, Overwrite, out TResultStatus)` | Exports the active project with all snapshots |
 | `CreateNewProject(out TResultStatus)` | Closes the current project and creates a new empty one, in the tools mode of the current project |
@@ -183,6 +183,41 @@ convert an open project.
 Helpers: `appCom.GetNewProjectUnits()` and `appCom.SetNewProjectUnits(units)` (`TSTSystemUnits` of
 `STTypes`); both throw on `rsError`.
 
+### Opening a project
+
+`OpenProject` opens the file the way the user does. When the current project has unsaved changes,
+ENCY asks whether to save them: **Yes** saves it and opens the file, **No** drops the changes and opens
+the file, **Cancel** leaves the current project open and the call ends with `rsError` — the user has
+not lost the work, and the extension must not go on as if the file were open. Without the main window,
+and in a `/JOB_MODE` run, nobody is asked: the current project closes without saving.
+
+`AddToReOpen = true` adds the project to the list of recent projects, `false` leaves the list unchanged —
+in any session, also in a `/JOB_MODE` or console run.
+
+The helper `appCom.OpenProject(fileName, addToReOpen)` throws on `rsError`, so the code after it runs only
+when the file is open.
+
+To open a file as a template — a new project with the content of the file, which **Save** does not
+write over the file — open it and call [`ICamApiProject.DetachFromFile`](project.md#icamapiproject):
+the project forgets its file, `FilePath` becomes empty, and **Save** asks for a path in the projects
+folder.
+
+```csharp
+try
+{
+    appCom.OpenProject(templateFile, addToReOpen: false);
+}
+catch (Exception e)
+{
+    // e.Message: the user cancelled the save question of the current project, or ENCY did not open the file
+    return;
+}
+using var projectCom = appCom.GetActiveProject();
+projectCom.DetachFromFile();      // Save asks for a path now; the template file stays as it is
+```
+
+> See: [`Project/ExtensionOpenProjectAsTemplateNet`](../../Project/ExtensionOpenProjectAsTemplateNet/project/main/README.md) — a utility that opens a project as a template.
+
 ### GetPrime
 
 The prime is the window of ENCY that holds the tab of this application next to the tabs of other
@@ -253,7 +288,7 @@ using var appCom = ComWrapper.Create(context.CamApplication);
 // Get active project (the wrapper IsNull when no project is open)
 using var projectCom = appCom.GetActiveProject();
 
-// Open a project
+// Open a project; throws when the user cancels the save question of the current project
 appCom.OpenProject(@"C:\projects\part.encam", addToReOpen: false);
 
 // Save in-place

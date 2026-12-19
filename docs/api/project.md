@@ -66,7 +66,8 @@ var project = application.GetActiveProject(out var status);
 | Helper method | Returns | Description |
 |---|---|---|
 | `projectCom.Id()` | `string` | Unique identifier of the project. The `ProjectDocumentId` of the project contexts handed to an [`IExtensionToProjectSerializer`](entry-points.md#iextensiontoprojectserializer) matches it; it is restored when the saved project is reopened, and Save As changes it |
-| `projectCom.FilePath()` | `string` | Path to the project file — the file the user opened. A project on an external source (network path, removable drive, cloud folder) is copied to a temp folder and saved back to the source, but the path reported here stays the source one |
+| `projectCom.FilePath()` | `string` | Path to the project file — the file the user opened. A project on an external source (network path, removable drive, cloud folder) is copied to a temp folder and saved back to the source, but the path reported here stays the source one. Empty for a new project and after `DetachFromFile` |
+| `projectCom.DetachFromFile()` | `void` | Break the link of the project with its file — see [Detaching the project from its file](#detaching-the-project-from-its-file) |
 | `projectCom.Technologist()` | `ComWrapper<ICamApiTechnologist>` | Technology tree root |
 | `projectCom.NCMaker()` | `ComWrapper<ICamApiNCMaker>` | NC / G-code generator |
 | `projectCom.GeomImporter()` | `ComWrapper<ICAMAPIGeometryImporter>` | Geometry file importer |
@@ -90,6 +91,33 @@ var project = application.GetActiveProject(out var status);
 | `projectCom.IsModified()` | `bool` | `true` if the project has unsaved changes — a live check of the same condition that triggers the save prompt |
 | `projectCom.MachineTools()` | `ComWrapper<ICamApiMachineTools>` | Tools installed in the machine magazines of the project; a null wrapper in the classic tools mode. The object follows the current evaluator of the project (a loaded tool set, a changed machine). The helper lives in `ToolAssembliesHelper`; see [tools-machine.md](tools-machine.md#icamapimachinetools) |
 | `projectCom.AsSimulationScene()` | `ComWrapper<ICamApiSimulationScene>` | The simulation scene of the project, a `QueryInterface` of the project object (no IDL property); null wrapper when the project has no scene — see [simulation-scene.md](simulation-scene.md) |
+
+### Detaching the project from its file
+
+`DetachFromFile` (IDL `DetachFromFile(out TResultStatus)`; the helper throws on `rsError`) makes the
+project a new project with the content of its file:
+
+- `FilePath` becomes empty;
+- **Save** asks for a path in the projects folder and offers the name of the file; it does not write over
+  the file by itself, and the file stays as it is;
+- `IsModified` does not change: the content is the same.
+
+Use it to open a file as a template — a training project, a company template — that the user must not
+overwrite by **Save**: open the file with `ICamApiApplication.OpenProject` (see
+[application.md → Opening a project](application.md#opening-a-project)) and detach it. It works from an
+`ApplicationAfterLoadProject` handler too: the project opens already detached.
+
+While the project is being saved — the `ProjectBeforeSave` and `ProjectAfterSave` handlers and
+`ApplicationAfterSaveProject` included — the call ends with `rsError` and the project keeps its file.
+
+```csharp
+appCom.OpenProject(templateFile, addToReOpen: false);   // throws when the user cancels
+using var projectCom = appCom.GetActiveProject();
+projectCom.DetachFromFile();
+// projectCom.FilePath() == ""; Save asks for a path
+```
+
+> See: [`Project/ExtensionOpenProjectAsTemplateNet`](../../Project/ExtensionOpenProjectAsTemplateNet/project/main/README.md) — a utility that opens a project as a template.
 
 ### Event handlers
 

@@ -128,6 +128,12 @@ there is no active project.
    - `SetMachine(guid, filePath, typeName, ctx)` assigns a machine to the project (helper
      `SetMachine(guid, filePath, typeName)`).
    - `SetOperationTool(operationId, toolId, ctx)` sets the tool of an operation.
+   - `DetachFromFile(ctx)` (helper `DetachFromFile()`, throws on `rsError`) mirrors
+     `ICamApiProject.DetachFromFile`: the project becomes a new project with the content of its file,
+     `GetFilePath` becomes empty, and Save asks for a path in the projects folder and does not write over
+     the file by itself. While the project is being saved the call ends with `rsError`. Use it after
+     `ICamIpcApplication.OpenProject` to open a file as a template — see
+     [`../api/project.md`](../api/project.md#detaching-the-project-from-its-file).
    - `LoadMachineFromXmlProp(ctx)` (helper `LoadMachineFromXmlProp()`) rebuilds the machine from
      its current XML properties — the apply step after editing `Machine.XMLProp`, for example
      flipping an `ActiveNode` selector to add or remove a turn table or a tail stock. **Until it is

@@ -101,8 +101,8 @@ at all — that call holds the only connection of the client.
 
 | Method | Description |
 |---|---|
-| `OpenProject(fileName, ctx)` | Opens a project file. ENCY adds it to the recent projects as when the user opens it, but not in a `/JOB_MODE` run; to decide that per call, use `ICamIpcApplication.OpenProject` |
-| `OpenProjectSnap(fileName, snapName, ctx)` | Opens a project snapshot |
+| `OpenProject(fileName, ctx)` | Opens a project file in place of the current project. When the current project has unsaved changes, ENCY asks whether to save them, as when the user opens a project: **Cancel** leaves the current project open, and the call ends with `rsError`; in a `/JOB_MODE` run the current project closes without saving. `rsError` also names the other reasons the file is not opened: the file is missing or not a project, opening a project is not available now. ENCY adds it to the recent projects as when the user opens it, but not in a `/JOB_MODE` run; to decide that per call, use `ICamIpcApplication.OpenProject` |
+| `OpenProjectSnap(fileName, snapName, ctx)` | Opens a project snapshot, closing the current project as `OpenProject` does |
 | `SaveCurrentProject(ctx)` | Presses the Save button |
 | `SaveCurrentProjectAs(ctx)` | Presses the Save As button |
 | `SaveProjectAs(fileName)` | Saves to a specified path |

@@ -77,12 +77,12 @@ Rectangle in integer pixels; the coordinate system depends on the member that pr
 
 ### Methods — project management (UI-level)
 
-These methods trigger the same actions as the corresponding toolbar buttons, including confirmation dialogs where applicable — except `OpenProject` / `OpenProjectSnap`, which close the current project **without saving**.
+These methods trigger the same actions as the corresponding toolbar buttons, including confirmation dialogs where applicable.
 
 | Method | Description |
 |---|---|
-| `OpenProject(fileName, out TResultStatus)` | Closes the current project without saving and opens the file in this instance. ENCY adds the project to the list of recent projects as when the user opens it, but not in a `/JOB_MODE` run; to decide that per call, use `ICamApiApplication.OpenProject` |
-| `OpenProjectSnap(fileName, snapName, out TResultStatus)` | Same, for a specific snapshot of a project |
+| `OpenProject(fileName, out TResultStatus)` | Opens the file in this instance in place of the current project. When the current project has unsaved changes, ENCY asks whether to save them, as when the user opens a project: **Cancel** leaves the current project open, and the call ends with `rsError`; in a `/JOB_MODE` run the current project closes without saving. `rsError` also names the other reasons the file is not opened: the file is missing or not a project, opening a project is not available now. ENCY adds the project to the list of recent projects as when the user opens it, but not in a `/JOB_MODE` run; to decide that per call, use `ICamApiApplication.OpenProject`. Helper: `mainFormCom.OpenProject(fileName)` (throws on `rsError`) |
+| `OpenProjectSnap(fileName, snapName, out TResultStatus)` | Same, for a specific snapshot of a project. Helper: `mainFormCom.OpenProjectSnap(fileName, snapName)` |
 | `SaveCurrentProject(out TResultStatus)` | Saves in-place |
 | `SaveCurrentProjectAs(out TResultStatus)` | Shows Save As dialog |
 | `SaveProjectAs(fileName)` | Saves to a specified path without dialog |
