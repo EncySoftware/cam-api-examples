@@ -21,7 +21,8 @@ public class ExtensionOpenProjectAsTemplate : IExtension, IExtensionUtility
 
     /// <summary>
     /// Asks for a project file, opens it in place of the current project and detaches the project from the file.
-    /// Errors return in resultStatus, an exception never leaves the method
+    /// Cancel of the file selection or of the question about the unsaved changes ends it silently. Errors return in
+    /// resultStatus, an exception never leaves the method
     /// </summary>
     /// <param name="context">Information about current running instance</param>
     /// <param name="resultStatus">Structure to return error</param>
@@ -37,7 +38,10 @@ public class ExtensionOpenProjectAsTemplate : IExtension, IExtensionUtility
             if (string.IsNullOrEmpty(fileName))
                 return;
 
-            if (!TryOpenProject(applicationCom, fileName, out var reason))
+            var outcome = OpenProject(applicationCom, fileName, out var reason);
+            if (outcome == OpenOutcome.CancelledByUser)
+                return;
+            if (outcome == OpenOutcome.Failed)
             {
                 ShowMessage(dialogsCom, reason, TMessageDialogType.mdtWarning);
                 return;
@@ -70,22 +74,35 @@ public class ExtensionOpenProjectAsTemplate : IExtension, IExtensionUtility
     }
 
     /// <summary>
-    /// Opens the file in place of the current project, as the user does. False with the reason when the project is
-    /// not opened, such as when the user cancels the question about the unsaved changes of the current project
+    /// How opening the project file ended
     /// </summary>
-    private static bool TryOpenProject(ComWrapper<ICamApiApplication> applicationCom, string fileName,
+    private enum OpenOutcome
+    {
+        Opened,
+        CancelledByUser,
+        Failed
+    }
+
+    /// <summary>
+    /// Opens the file in place of the current project, as the user does. CancelledByUser when the user cancels the
+    /// question about the unsaved changes of the current project, which stays open; Failed with the reason when the
+    /// project is not opened for any other reason
+    /// </summary>
+    private static OpenOutcome OpenProject(ComWrapper<ICamApiApplication> applicationCom, string fileName,
         out string reason)
     {
+        reason = "";
         try
         {
-            applicationCom.OpenProject(fileName, addToReOpen: false);
-            reason = "";
-            return true;
+            var result = applicationCom.OpenProjectFile(fileName, "", addToReOpen: false);
+            return result == TCamApiOpenProjectResult.oprCancelledByUser
+                ? OpenOutcome.CancelledByUser
+                : OpenOutcome.Opened;
         }
         catch (Exception e)
         {
             reason = e.Message;
-            return false;
+            return OpenOutcome.Failed;
         }
     }
 
