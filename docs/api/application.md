@@ -78,7 +78,8 @@ contexts; they are described in [entry-points.md](entry-points.md#entry-points).
 |---|---|
 | `GetActiveProject(out TResultStatus) → ICamApiProject*` | Returns the active project, or `null` if none is open |
 | `GetExtensionManager(out TResultStatus) → IExtensionManager*` | Returns the extension manager — see [below](#iextensionmanager) |
-| `OpenProject(FileName, AddToReOpen, out TResultStatus)` | Opens the file in place of the current project, as the user does — see [Opening a project](#opening-a-project) |
+| `OpenProjectFile(FileName, SnapName, AddToReOpen, out ResultStatus) → TCamApiOpenProjectResult` | Opens the file, or its snapshot, in place of the current project, as the user does; **Cancel** of the user is no error — see [Opening a project](#opening-a-project) |
+| `OpenProject(FileName, AddToReOpen, out TResultStatus)` | **Deprecated** — use `OpenProjectFile`. Opens the file the same way, but **Cancel** of the user ends it with `rsError` |
 | `SaveCurrentProject(FileName, out TResultStatus)` | Saves the active project; an empty string overwrites the current file, a path saves a copy |
 | `ExportCurrentProject(TargetFileName, Overwrite, out TResultStatus)` | Exports the active project with all snapshots |
 | `CreateNewProject(out TResultStatus)` | Closes the current project and creates a new empty one, in the tools mode of the current project |
@@ -185,17 +186,30 @@ Helpers: `appCom.GetNewProjectUnits()` and `appCom.SetNewProjectUnits(units)` (`
 
 ### Opening a project
 
-`OpenProject` opens the file the way the user does. When the current project has unsaved changes,
-ENCY asks whether to save them: **Yes** saves it and opens the file, **No** drops the changes and opens
-the file, **Cancel** leaves the current project open and the call ends with `rsError` — the user has
-not lost the work, and the extension must not go on as if the file were open. Without the main window,
-and in a `/JOB_MODE` run, nobody is asked: the current project closes without saving.
+`OpenProjectFile(FileName, SnapName, AddToReOpen, out ResultStatus) → TCamApiOpenProjectResult` opens
+the file, or its snapshot, the way the user does. When the current project has unsaved changes, ENCY
+asks whether to save them: **Yes** saves it and opens the file, **No** drops the changes and opens the
+file, **Cancel** leaves the current project open. Cancel is no error: `ResultStatus` stays `rsSuccess`,
+and the result is `oprCancelledByUser` — the user has not lost the work, and the extension must not go
+on as if the file were open. In the console application, and in a `/JOB_MODE` run, nobody is asked: the
+current project closes without saving.
 
-`AddToReOpen = true` adds the project to the list of recent projects, `false` leaves the list unchanged —
-in any session, also in a `/JOB_MODE` or console run.
+| Parameter | Meaning |
+|---|---|
+| `FileName` | Path to the project file. The main window opens the other files of its Open command as well |
+| `SnapName` | Snapshot of the project to open; empty opens the project itself |
+| `AddToReOpen` | `true` adds the project to the list of recent projects, `false` leaves the list unchanged — in any session, also in a `/JOB_MODE` or console run |
 
-The helper `appCom.OpenProject(fileName, addToReOpen)` throws on `rsError`, so the code after it runs only
-when the file is open.
+`rsError`, with the reason in `Description`, when the project is not opened for another reason than
+Cancel of the user: the file is not found or is not a project, a calculation runs, the main window of
+the application is not ready yet, the project fails to load.
+
+The helper `appCom.OpenProjectFile(fileName, snapName, addToReOpen)` returns the result and throws only
+on `rsError`, so a `catch` gets the failures and never the Cancel of the user.
+
+`OpenProject(FileName, AddToReOpen, out TResultStatus)` is deprecated: it opens the file the same way,
+but Cancel ends it with `rsError`, told from a failure only by the text. Its helper
+`appCom.OpenProject(fileName, addToReOpen)` is marked `[Obsolete]`.
 
 To open a file as a template — a new project with the content of the file, which **Save** does not
 write over the file — open it and call [`ICamApiProject.DetachFromFile`](project.md#icamapiproject):
@@ -203,20 +217,34 @@ the project forgets its file, `FilePath` becomes empty, and **Save** asks for a 
 folder.
 
 ```csharp
+using CAMAPI.Application;   // TCamApiOpenProjectResult
+
+TCamApiOpenProjectResult result;
 try
 {
-    appCom.OpenProject(templateFile, addToReOpen: false);
+    result = appCom.OpenProjectFile(templateFile, "", addToReOpen: false);
 }
 catch (Exception e)
 {
-    // e.Message: the user cancelled the save question of the current project, or ENCY did not open the file
+    // e.Message: why ENCY did not open the file
     return;
 }
+if (result == TCamApiOpenProjectResult.oprCancelledByUser)
+    return;                       // the user kept the current project: nothing to report
 using var projectCom = appCom.GetActiveProject();
 projectCom.DetachFromFile();      // Save asks for a path now; the template file stays as it is
 ```
 
 > See: [`Project/ExtensionOpenProjectAsTemplateNet`](../../Project/ExtensionOpenProjectAsTemplateNet/project/main/README.md) — a utility that opens a project as a template.
+
+### TCamApiOpenProjectResult enum
+
+How `OpenProjectFile` ended when its `ResultStatus` is `rsSuccess`:
+
+```
+oprOpened          = 0   // The project is open in place of the current project
+oprCancelledByUser = 1   // The user pressed Cancel when ENCY asked whether to save the current project: the current project stays open
+```
 
 ### GetPrime
 
@@ -272,7 +300,8 @@ The `ApplicationHelper` static class (namespace `CAMAPI.DotnetHelper`) provides 
 | `Theme()`, `HotkeyManager()` | `Theme`, `HotkeyManager`; return `null` in headless / kernel-only builds |
 | `LastActionIdleSeconds()`, `IsFirstRun()`, `PreviousVersion()`, `Version()` | the properties of the same names |
 | `GetActiveProject()`, `GetExtensionManager()`, `GetThemes()`, `GetNotificationManager()`, `GetMachineKitManager()`, `GetMouseNavigationPresetManager()`, `GetRecentProjectManager()`, `GetRunningWorkManager()` | the methods of the same names |
-| `OpenProject(fileName, addToReOpen)`, `SaveCurrentProject(fileName)`, `ExportCurrentProject(targetFileName, overwrite)`, `CreateNewProject()`, `OpenProjectFromPLM(plmItemId, connectionId)`, `SetActiveProjectMachine(machineInfoCom)` | the methods of the same names |
+| `OpenProjectFile(fileName, snapName, addToReOpen)` | `OpenProjectFile`; returns `TCamApiOpenProjectResult`, `oprCancelledByUser` without throwing |
+| `OpenProject(fileName, addToReOpen)` (`[Obsolete]`), `SaveCurrentProject(fileName)`, `ExportCurrentProject(targetFileName, overwrite)`, `CreateNewProject()`, `OpenProjectFromPLM(plmItemId, connectionId)`, `SetActiveProjectMachine(machineInfoCom)` | the methods of the same names |
 | `ImportToolsFromPLM(extensionTypeId, itemIds, connectionId = "", operationID = "")`, `ImportToolsFromFile(fileNames, operationID = "")` | return `IReadOnlyList<string>` |
 | `SetTheme(themeIndex)`, `GetNewProjectUnits()`, `SetNewProjectUnits(units)`, `AskCamAgent(message, interruptOnError, timeoutMs = 0)`, `StartCamAgent()` | the methods of the same names |
 | `RegisterMainWorkModeChangedHandler`, `RegisterThemeChangedHandler`, `RegisterNotificationAddedHandler`, `UnregisterHandler(handlerIdent)` | see [Subscribing through helpers](#subscribing-through-helpers) |
@@ -288,8 +317,8 @@ using var appCom = ComWrapper.Create(context.CamApplication);
 // Get active project (the wrapper IsNull when no project is open)
 using var projectCom = appCom.GetActiveProject();
 
-// Open a project; throws when the user cancels the save question of the current project
-appCom.OpenProject(@"C:\projects\part.encam", addToReOpen: false);
+// Open a project; oprCancelledByUser when the user cancels the save question of the current project
+var openResult = appCom.OpenProjectFile(@"C:\projects\part.encam", "", addToReOpen: false);
 
 // Save in-place
 appCom.SaveCurrentProject(string.Empty);
@@ -799,7 +828,7 @@ when ENCY fails to give the manager. Helpers: `RecentProjectManagerHelper`,
 
 | Method | Helper | Description |
 |---|---|---|
-| `GetProjects(out ResultStatus) → ICamApiRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamApiApplication.OpenProject` with `AddToReOpen` puts the project it opens on top |
+| `GetProjects(out ResultStatus) → ICamApiRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamApiApplication.OpenProjectFile` with `AddToReOpen` puts the project it opens on top |
 
 ### ICamApiRecentProjectList / ICamApiRecentProjectInfo
 
@@ -808,7 +837,7 @@ when ENCY fails to give the manager. Helpers: `RecentProjectManagerHelper`,
 | `ICamApiRecentProjectList` | `Count` | `Count()` | Number of projects |
 | | `Item[Index]` → `ICamApiRecentProjectInfo*` | `Item(index)` | Project by its index from 0, the latest first; `null` (an `IsNull` wrapper) for an index outside the list |
 | | — | `EnumerateProjects()` | Iterates the projects, the latest first; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
-| `ICamApiRecentProjectInfo` | `FileName` | `FileName()` | File the Open menu opens for the project, the value `ICamApiApplication.OpenProject` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
+| `ICamApiRecentProjectInfo` | `FileName` | `FileName()` | File the Open menu opens for the project, the value `ICamApiApplication.OpenProjectFile` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
 | | `ProjectId` | `ProjectId()` | Identifier of the project, the same as `ICamApiProject.Id` ([project.md](project.md#icamapiproject)); empty when the list does not keep it |
 | | `Location` | `Location()` | Where the project lies — `TCamApiRecentProjectLocation` |
 | | `SourceFileName` | `SourceFileName()` | File the project comes from, as the Open menu shows it, the same as `ICamApiProject.FilePath` of the opened project: the file on the external source for `rplExternalSource`, the same as `FileName` otherwise |
@@ -831,11 +860,11 @@ using (var projectsCom = recentCom.GetProjects())          // a new snapshot eac
 
     using var latestCom = projectsCom.Item(0);             // IsNull when the list is empty
     if (!latestCom.IsNull)
-        latestFile = latestCom.FileName();                 // FileName, not SourceFileName, is what OpenProject takes
+        latestFile = latestCom.FileName();                 // FileName, not SourceFileName, is what OpenProjectFile takes
 }
 
 if (latestFile != "")
-    appCom.OpenProject(latestFile, addToReOpen: true);    // puts the project on top of the list
+    appCom.OpenProjectFile(latestFile, "", addToReOpen: true);   // puts the project on top of the list
 ```
 
 ---
@@ -1275,13 +1304,13 @@ The .NET helpers all follow this pattern and convert errors into exceptions auto
 // Raw COM call:
 appCom.Invoke(app =>
 {
-    app.OpenProject(fileName, false, out TResultStatus status);
+    app.SaveCurrentProject(fileName, out TResultStatus status);
     if (status.Code == TResultStatusCode.rsError)
         throw new Exception(status.Description);
 });
 
 // Helper call (equivalent, exception thrown automatically):
-appCom.OpenProject(fileName, addToReOpen: false);
+appCom.SaveCurrentProject(fileName);
 ```
 
 When writing your own `IExtensionUtility.Run` or `IExtensionGlobal.OnSCInitializing`, set the `out TResultStatus` to communicate failure back to the host:

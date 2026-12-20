@@ -73,7 +73,8 @@ The remote proxy for a single running ENCY CAM process. Methods that read from o
 | `GetMachiningToolsManager(ctx) → ICamIpcMachiningToolsManager*` | `MachiningToolsManager()` | Returns the tools manager proxy ([tools-machine.md](tools-machine.md)) |
 | `GetPLMManager(ctx) → IIpcPLMManager*` | `PLMManager()` | Returns the PLM manager proxy ([extra.md](extra.md#camipcextensionplm--plm-connection-management)) |
 | `GetMachineKitManager(ctx) → ICamIpcMachineKitManager*` | `GetMachineKitManager()` | Standalone `.mKit` file sessions ([machine-kit.md](machine-kit.md)) |
-| `OpenProject(fileName, addToReOpen, ctx)` | `OpenProject(fileName, addToReOpen)` | Opens the file in place of the current project. When the current project has unsaved changes, ENCY asks whether to save them, as when the user opens a project: **Cancel** leaves the current project open, and the call ends with `rsError` (the helper throws). Without the main window, and in a `/JOB_MODE` run, the current project closes without saving. `addToReOpen` decides whether the file goes to the recent-projects list, in any session (also `/JOB_MODE` and console runs). To open a file as a template, call `DetachFromFile` of the project after it ([project.md](project.md)) |
+| `OpenProjectFile(fileName, snapName, addToReOpen, ctx) → TCamApiOpenProjectResult` | `OpenProjectFile(fileName, snapName, addToReOpen)` | Opens the file, or its snapshot (empty `snapName` opens the project itself), in place of the current project; mirrors `ICamApiApplication.OpenProjectFile` — see [../api/application.md](../api/application.md#opening-a-project). **Cancel** of the user in the question whether to save the current project is no error: the current project stays open, and the result is `oprCancelledByUser` ([`TCamApiOpenProjectResult`](../api/application.md#tcamapiopenprojectresult-enum), from `CAMAPI.Application`). `rsError` (the helper throws) when the project is not opened for another reason. `addToReOpen` decides whether the file goes to the recent-projects list, in any session. The call runs on the thread of ENCY the context names: the main one by default |
+| `OpenProject(fileName, addToReOpen, ctx)` | `OpenProject(fileName, addToReOpen)` (`[Obsolete]`) | **Deprecated** — use `OpenProjectFile`. Opens the file in place of the current project. When the current project has unsaved changes, ENCY asks whether to save them, as when the user opens a project: **Cancel** leaves the current project open, and the call ends with `rsError` (the helper throws). Without the main window, and in a `/JOB_MODE` run, the current project closes without saving. `addToReOpen` decides whether the file goes to the recent-projects list, in any session (also `/JOB_MODE` and console runs). To open a file as a template, call `DetachFromFile` of the project after it ([project.md](project.md)) |
 | `SaveCurrentProject(fileName, ctx)` | `SaveCurrentProject(fileName)` | Saves the current project; an empty `fileName` rewrites the current file, otherwise a copy is saved |
 | `ExportCurrentProject(targetFileName, overwrite, ctx)` | `ExportCurrentProject(targetFileName, overwrite)` | Exports the project with all snapshots |
 | `CreateNewProject(ctx)` | `CreateNewProject()` | Replaces the current project with a new empty one; unsaved changes are lost without asking. Works for a console instance too, unlike `ICamIpcApplicationMainForm.CreateNewProject` |
@@ -134,8 +135,8 @@ The two interfaces of `CAMIPC.EventHandler`:
 // appCom: ComWrapper<ICamIpcApplication>, see connection.md
 appCom.WaitForStarted(10_000);                         // throws on rsError
 
-// Open a project:
-appCom.OpenProject(@"C:\projects\part.stcp", addToReOpen: false);
+// Open a project; oprCancelledByUser when the user cancels the save question of the current project:
+var openResult = appCom.OpenProjectFile(@"C:\projects\part.stcp", "", addToReOpen: false);
 
 // Read the work mode:
 var mode = appCom.GetMainWorkMode();
@@ -251,18 +252,18 @@ IPC views of `ICamApiRecentProjectManager`, `ICamApiRecentProjectList` and `ICam
 
 | Interface | Method | Helper | Description |
 |---|---|---|---|
-| `ICamIpcRecentProjectManager` | `GetProjects(ctx) → ICamIpcRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamIpcApplication.OpenProject` with `addToReOpen` puts the project it opens on top |
+| `ICamIpcRecentProjectManager` | `GetProjects(ctx) → ICamIpcRecentProjectList*` | `GetProjects()` | Recent projects as the Open menu lists them, the latest first: projects whose file is gone and projects of PLM are left out. Every call takes a new snapshot. `ICamIpcApplication.OpenProjectFile` with `addToReOpen` puts the project it opens on top |
 | `ICamIpcRecentProjectList` | `GetCount(ctx) → integer` | `GetCount()` | Number of projects |
 | | `GetItem(index, ctx) → ICamIpcRecentProjectInfo*` | `GetItem(index)` | Project by its index from 0, the latest first; nil (an `IsNull` wrapper) for an index outside the list. Stands for the indexed property `Item[Index]` of CAMAPI |
 | | — | `EnumerateProjects()` | Iterates the projects, the latest first; each item is disposed by the enumerator after the loop body — do not dispose it yourself |
-| `ICamIpcRecentProjectInfo` | `GetFileName(ctx) → string` | `GetFileName()` | File the Open menu opens for the project, the value `ICamIpcApplication.OpenProject` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
+| `ICamIpcRecentProjectInfo` | `GetFileName(ctx) → string` | `GetFileName()` | File the Open menu opens for the project, the value `ICamIpcApplication.OpenProjectFile` takes. For a project of an external source it is its copy in the temporary folder, or the file on the source when the copy is gone |
 | | `GetProjectId(ctx) → string` | `GetProjectId()` | Identifier of the project, the same as `ICamIpcProject.GetId` ([project.md](project.md#icamipcproject)); empty when the list does not keep it |
 | | `GetLocation(ctx) → TCamApiRecentProjectLocation` | `GetLocation()` | Where the project lies: `rplLocal`, `rplExternalSource` or `rplCloud` — see [`TCamApiRecentProjectLocation`](../api/application.md#tcamapirecentprojectlocation) |
 | | `GetSourceFileName(ctx) → string` | `GetSourceFileName()` | File the project comes from, as the Open menu shows it, the same as `ICamIpcProject.GetFilePath` of the opened project: the file on the external source for `rplExternalSource`, the same as `GetFileName` otherwise |
 
 How it differs from CAMAPI:
 
-- **The list and its projects are released when the active project changes**; the manager lives as long as the application. Take a new list with `GetProjects` after `OpenProject`.
+- **The list and its projects are released when the active project changes**; the manager lives as long as the application. Take a new list with `GetProjects` after `OpenProjectFile`.
 - The helpers of the list and of a project carry `Get` in their names (`GetCount()`, `GetItem(index)`, `GetFileName()`, ...), unlike the CAMAPI helpers (`Count()`, `Item(index)`, `FileName()`, ...). They throw on `rsError`; the string getters give `""` for nil.
 - `TCamApiRecentProjectLocation` is the CAMAPI enum: it comes from the `CAMAPI.Application` namespace.
 - `ICamIpcPrimeViewModel.GetRecentProjects` ([ui.md](ui.md#icamipcprimeviewmodel)) is a different call of the prime: it returns the reopen list as JSON.
@@ -281,14 +282,14 @@ using (var projectsCom = recentCom.GetProjects())          // a new snapshot eac
     {
         if (projectCom.GetLocation() == TCamApiRecentProjectLocation.rplLocal)
         {
-            fileToOpen = projectCom.GetFileName();          // the value OpenProject takes
+            fileToOpen = projectCom.GetFileName();          // the value OpenProjectFile takes
             break;
         }
     }
 }
 
 if (fileToOpen != "")
-    appCom.OpenProject(fileToOpen, addToReOpen: true);    // releases the lists taken before: take a new one after it
+    appCom.OpenProjectFile(fileToOpen, "", addToReOpen: true);   // releases the lists taken before: take a new one after it
 ```
 
 ---

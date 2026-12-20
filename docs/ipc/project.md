@@ -132,7 +132,7 @@ there is no active project.
      `ICamApiProject.DetachFromFile`: the project becomes a new project with the content of its file,
      `GetFilePath` becomes empty, and Save asks for a path in the projects folder and does not write over
      the file by itself. While the project is being saved the call ends with `rsError`. Use it after
-     `ICamIpcApplication.OpenProject` to open a file as a template — see
+     `ICamIpcApplication.OpenProjectFile` to open a file as a template — see
      [`../api/project.md`](../api/project.md#detaching-the-project-from-its-file).
    - `LoadMachineFromXmlProp(ctx)` (helper `LoadMachineFromXmlProp()`) rebuilds the machine from
      its current XML properties — the apply step after editing `Machine.XMLProp`, for example

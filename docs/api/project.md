@@ -103,7 +103,7 @@ project a new project with the content of its file:
 - `IsModified` does not change: the content is the same.
 
 Use it to open a file as a template — a training project, a company template — that the user must not
-overwrite by **Save**: open the file with `ICamApiApplication.OpenProject` (see
+overwrite by **Save**: open the file with `ICamApiApplication.OpenProjectFile` (see
 [application.md → Opening a project](application.md#opening-a-project)) and detach it. It works from an
 `ApplicationAfterLoadProject` handler too: the project opens already detached.
 
@@ -111,7 +111,8 @@ While the project is being saved — the `ProjectBeforeSave` and `ProjectAfterSa
 `ApplicationAfterSaveProject` included — the call ends with `rsError` and the project keeps its file.
 
 ```csharp
-appCom.OpenProject(templateFile, addToReOpen: false);   // throws when the user cancels
+if (appCom.OpenProjectFile(templateFile, "", addToReOpen: false) == TCamApiOpenProjectResult.oprCancelledByUser)
+    return;                                              // the user kept the current project
 using var projectCom = appCom.GetActiveProject();
 projectCom.DetachFromFile();
 // projectCom.FilePath() == ""; Save asks for a path

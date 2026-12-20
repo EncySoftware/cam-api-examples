@@ -13,7 +13,7 @@ The example uses SDK `EncySoftware.CAMAPI.Sdk.Net` 3.0.25-dev.12 and needs an EN
    - When the current project has unsaved changes, ENCY asks whether to save them, as when the user opens a project.
    - **Cancel** is no error: the current project stays open, and the call returns `TCamApiOpenProjectResult.oprCancelledByUser`. The utility then ends without a message, as when the user cancels the file selection.
    - Any other reason the project is not opened, such as a missing file, is an error: the helper throws, and the example shows the reason in a warning and stops.
-   - Without the main window, and in a `/JOB_MODE` run, ENCY closes the current project without saving and asks nothing.
+   - In the console application, and in a `/JOB_MODE` run, ENCY closes the current project without saving and asks nothing.
 3. **Detaching.** `projectCom.DetachFromFile()` breaks the link of the project with its file:
    - the project becomes a new project with the content of the file;
    - `FilePath()` becomes empty;
