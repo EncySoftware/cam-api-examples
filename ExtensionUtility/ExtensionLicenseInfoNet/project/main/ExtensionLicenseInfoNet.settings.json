@@ -1,6 +1,6 @@
 {
     "name": "License and account info by C#",
-    "description": "Greets the user by the name of the ENCY account and shows the edition and the term of the license, by C#",
+    "description": "Greets the user by the name of the ENCY account and shows the license ENCY runs under, by C#",
     "module_path": "${extensionJsonFolder}/ExtensionLicenseInfoNet.dll",
     "extensions": [
         {

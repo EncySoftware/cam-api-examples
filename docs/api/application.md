@@ -995,18 +995,26 @@ The account ENCY is signed in with: `appCom.UserAccount()`. Helpers: `UserAccoun
 
 ### ICamApiLicenseInfo
 
-The license ENCY runs under, as extensions see it — for example to show its edition and term:
-`appCom.LicenseInfo()`. It does not give the license file or the data that identifies the key or the
-account. Every property reads the current license when it is asked, so a value is fresh even after
-the server has answered — there is no need to get `LicenseInfo` anew. Helpers: `LicenseInfoHelper`
-(same names).
+The license ENCY runs under, as extensions see it — for example to show its edition and term or to
+check whose license it is: `appCom.LicenseInfo()`. It does not give the license file, the hardware
+key or the account. Every property reads the current license when it is asked, so a value is fresh
+even after the server has answered — there is no need to get `LicenseInfo` anew. Helpers:
+`LicenseInfoHelper` (same names).
+
+**The values do not tell whether the license still works.** When it expires while ENCY runs, they
+stay, and ENCY lets the user only save the project and close it.
 
 | Property | Type | Description |
 |---|---|---|
-| `Edition` | `string` | Name of the edition to show the user, for example `"5X"`, `"Lathe"` or `"Robot"`. For a Practik distribution it is the base edition, not the "Practik" name the version window shows. For display only: it may be localized, so do not branch on it. Empty when ENCY runs without a valid license |
+| `Edition` | `string` | Name of the edition to show the user, for example `"5X"`, `"Lathe"` or `"Robot"`. For a Practik distribution it is the base edition, not the "Practik" name the version window shows. For display only: it may be localized, so do not branch on it. Empty without a license |
 | `IsTrial` | `boolean` | The license is a trial one, with a term after which it stops working |
 | `ExpirationDate` | `string` | Day the license stops being valid, as `"YYYY-MM-DD"`; empty when the license is perpetual. It is the day in the license file ENCY has; for an account license the server may have moved it, and the new day is seen after ENCY has fetched the license anew |
 | `DaysLeft` | `integer` | Days left before the license stops working, as the version window shows; `-1` when the license has no time limit, or while ENCY has not yet got the term from the server for an account license |
+| `CompanyId` | `integer` | Id of the company the license is issued to, the same in all its licenses. `0` without a license and when the license does not carry the id: an older license, or one ENCY has fetched again, may not have it |
+| `LicenseNumber` | `integer` | Number of the license, the License ID of the version window. `0` without a license |
+| `ConnectionType` | `TCamApiLicenseConnection` | How ENCY gets the license — see [below](#tcamapilicenseconnection) |
+| `MaintenanceEndDate` | `string` | Last day of the maintenance of the license, as `"YYYY-MM-DD"`. Empty without a license and when the license has no maintenance |
+| `HasValidMaintenance` | `boolean` | The license has a maintenance and today is within its term, the first and the last day included |
 
 ```csharp
 using var accountCom = appCom.UserAccount();
@@ -1017,7 +1025,40 @@ string edition = licenseCom.Edition();
 int daysLeft = licenseCom.DaysLeft();       // -1: no time limit, or the term is not known yet
 ```
 
-> See: [`ExtensionUtility/ExtensionLicenseInfoNet`](../../ExtensionUtility/ExtensionLicenseInfoNet/project/main/README.md) — a utility that greets the user by the account name and shows the license.
+Whose license it is and whether its maintenance is valid:
+
+```csharp
+const int customerCompanyId = 12345;        // the company the extension is made for
+
+using var licenseCom = appCom.LicenseInfo();
+int companyId = licenseCom.CompanyId();
+if (companyId == 0)
+{
+    // No license, or it does not carry the id: the company is unknown, not a wrong one
+}
+else if (companyId != customerCompanyId)
+{
+    // The license of another company
+}
+else if (!licenseCom.HasValidMaintenance())
+{
+    // The license of the customer, but its maintenance is not valid today
+    string endDate = licenseCom.MaintenanceEndDate();   // empty: the license has no maintenance
+}
+```
+
+> See: [`ExtensionUtility/ExtensionLicenseInfoNet`](../../ExtensionUtility/ExtensionLicenseInfoNet/project/main/README.md) — a utility that greets the user by the account name and shows every property of the license.
+
+### TCamApiLicenseConnection
+
+| Value | How ENCY gets the license |
+|---|---|
+| `lcnNone` (0) | There is no license, or ENCY gets it in a way not listed here |
+| `lcnHardwareKey` (1) | Hardware key plugged into the computer |
+| `lcnNetwork` (2) | Network license server |
+| `lcnLicenseFile` (3) | License file on the computer |
+| `lcnAccount` (4) | Account the user is signed in with |
+| `lcnFree` (5) | Free license |
 
 ---
 
